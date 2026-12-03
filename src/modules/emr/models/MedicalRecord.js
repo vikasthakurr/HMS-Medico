@@ -55,4 +55,6 @@ medicalRecordSchema.methods.toJSON = function() {
   return obj;
 };
 
+medicalRecordSchema.index({ patientId: 1, visitDate: -1 });
+
 export default mongoose.model('MedicalRecord', medicalRecordSchema);

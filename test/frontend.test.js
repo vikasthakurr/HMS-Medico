@@ -452,3 +452,48 @@ test("demo records retain unique IDs and resolve their patient and visit links",
     assert.equal(models.records.filter(row=>row.patientId === models.patients[0]._id).length, 3);
   } finally { for (const [Model, original] of originals) Model.bulkWrite = original; }
 });
+
+test('patient next steps respect clinical roles and preserve patient context', async () => {
+  const ui = frontend();
+  ui.evaluate(`state.session = { user: { role: 'admin' } };`);
+  const actions = ui.evaluate('patientCareActions()');
+  for (const action of ['lab', 'prescribe', 'billing', 'dispenses']) assert.ok(actions.includes(`data-patient-action="${action}"`));
+  ui.evaluate(`state.session = { user: { role: 'receptionist' } };`);
+  assert.doesNotMatch(ui.evaluate('patientCareActions()'), /data-patient-action="prescribe"/);
+  assert.match(ui.evaluate('patientCareActions()'), /data-patient-action="billing"/);
+  ui.evaluate(`state.profile = { patient: { _id: 'patient-1', firstName: 'Aarav' } }; state.refs.patients = []; chartSequence = 3;`);
+  ui.nodes['#dialog'] = { open: true };
+  ui.evaluate(`formDialog = (title, fields, endpoint, method, initial) => { state.form = { title, fields, endpoint, method, initial }; };`);
+  await ui.evaluate(`beginPatientAction('billing')`);
+  assert.equal(ui.evaluate('state.form.initial.patientId'), 'patient-1');
+  assert.equal(ui.evaluate('state.form.endpoint'), '/billing');
+  assert.equal(ui.evaluate('state.form.patientId'), 'patient-1');
+});
+
+test('form validation stops submission and focuses the first invalid field', () => {
+  const ui = frontend();
+  ui.evaluate(`globalThis.focused = false; globalThis.message = { hidden: true }; globalThis.formStub = { elements: [{ willValidate: true, validity: { valid: false }, validationMessage: 'Choose a patient.', closest: () => null, focus: () => focused = true }], querySelectorAll: () => [], querySelector: () => message };`);
+  assert.equal(ui.evaluate('validateRecordForm(formStub)'), false);
+  assert.equal(ui.evaluate('focused'), true);
+  assert.equal(ui.evaluate('message.hidden'), false);
+  assert.equal(ui.evaluate('message.textContent'), 'Please check the highlighted fields.');
+});
+
+test('closing an edited form requires discard and saving prevents closure', () => {
+  const ui = frontend();
+  let closed = 0, focused = false;
+  const warning = { hidden: true, querySelector: () => ({ focus: () => focused = true }) };
+  const form = { dataset: { dirty: 'true' }, querySelector: () => warning };
+  ui.nodes['#record-form'] = form;
+  ui.nodes['#dialog'] = { close: () => closed++ };
+  ui.evaluate('closeWorkspaceDialog()');
+  assert.equal(closed, 0); assert.equal(warning.hidden, false); assert.equal(focused, true);
+  form.dataset.saving = 'true'; ui.evaluate('closeWorkspaceDialog(true)'); assert.equal(closed, 0);
+  form.dataset.saving = 'false'; ui.evaluate('closeWorkspaceDialog(true)'); assert.equal(closed, 1);
+});
+
+test('care queues distinguish an unavailable source from an empty list', () => {
+  const ui = frontend();
+  assert.match(ui.evaluate(`workQueue('Today', 'appointments', [], () => '', 'No visits', {}, false)`), /temporarily unavailable/);
+  assert.match(ui.evaluate(`workQueue('Today', 'appointments', [], () => '', 'No visits', { date: '2026-12-03' })`), /#appointments\?date=2026-12-03/);
+});

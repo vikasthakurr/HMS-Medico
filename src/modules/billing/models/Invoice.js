@@ -62,4 +62,7 @@ invoiceSchema.methods.toJSON = function () {
   return obj;
 };
 
+invoiceSchema.index({ patientId: 1, createdAt: -1 });
+invoiceSchema.index({ status: 1, createdAt: -1 });
+
 export default mongoose.model("Invoice", invoiceSchema);

@@ -82,7 +82,7 @@ async function api(endpoint, options = {}, retry = true) {
     }
     return api(endpoint, options, false);
   }
-  if (!response.ok) { const error = new Error(data.message || `Request failed (${response.status}).`); error.status = response.status; throw error; }
+  if (!response.ok) { const error = new Error(data.message || `Request failed (${response.status}).`); error.status = response.status; error.fields = data.fields || []; error.requestId = data.requestId || response.headers?.get('x-request-id'); throw error; }
   return data;
 }
 const brand = () => '<div class="brand"><span class="brand-mark" aria-hidden="true">+</span><span><span class="brand-name">medico<span class="muted">.</span></span><small>HOSPITAL WORKSPACE</small></span></div>';
@@ -136,7 +136,8 @@ async function renderDashboard() {
   const errors = results.filter(result => result.status === 'rejected');
   const visits = get('appointments')?.data?.appointments || [];
   $('#dashboard-data').className = '';
-  $('#dashboard-data').innerHTML = `${errors.length ? `<div class="error" role="alert">Some workspace data could not be loaded. ${esc(errors[0].reason.message)} ${actionButton('refresh', 'Try again', '', 'small secondary')}</div>` : ''}<section class="stats" aria-label="Hospital summary">${[['patients', 'Total patients', 'Patient directory'], ['appointments', 'Scheduled visits', 'All upcoming appointments'], ['doctors', 'Care team', 'Active staff members'], ['billing', 'Unpaid invoices', 'Awaiting payment']].map(([key, label, hint]) => `<article class="stat"><div class="stat-label">${label}<span class="stat-icon">${icon(key)}</span></div><div class="stat-value">${get(key) ? esc(get(key).total ?? get(key).results ?? 0) : '—'}</div><span class="stat-note">${hint}</span></article>`).join('')}</section><div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><h2>Upcoming appointments</h2><p>The next scheduled visits across your hospital</p></div><a class="panel-link" href="#appointments">View all</a></div>${visits.length ? `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Visit</th><th>Status</th></tr></thead><tbody>${visits.map(row => `<tr><td>${person(row.patientName, row.patientId)}</td><td>${date(row.date)}<small class="cell-secondary">${esc(row.startTime)} – ${esc(row.endTime)}</small></td><td>${badge(row.status)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><strong>${get('appointments') ? 'Room for the next visit' : 'Appointments unavailable'}</strong>${get('appointments') ? 'Scheduled appointments will appear here.' : 'Start the appointment service and try again.'}</div>`}</section><div><section class="panel"><div class="panel-head"><h2>Care, without the extra clicks</h2></div><div class="quick-links">${[['patients', 'Patient directory', 'Find someone. Pick up their care.'], ['emr', 'Clinical records', 'Every visit has a story.'], ['lab', 'Laboratory', 'Track samples and review results.'], ['pharmacy', 'Medication inventory', 'Keep essential care in stock.']].map(([key, label, hint]) => `<a class="quick-link" href="#${key}">${icon(key)}<span>${label}<small>${hint}</small></span></a>`).join('')}</div></section><aside class="note"><strong>One workspace. Every step of care.</strong><p>Use the directory to find a patient, book a visit, and follow their records through diagnostics and billing.</p></aside></div></div>`;
+  $('#dashboard-data').innerHTML = `<div id="work-queues" class="skeleton">Loading today's care queues…</div>${errors.length ? `<div class="error" role="alert">Some workspace data could not be loaded. ${esc(errors[0].reason.message)} ${actionButton('refresh', 'Try again', '', 'small secondary')}</div>` : ''}<section class="stats" aria-label="Hospital summary">${[['patients', 'Total patients', 'Patient directory'], ['appointments', 'Scheduled visits', 'All upcoming appointments'], ['doctors', 'Care team', 'Active staff members'], ['billing', 'Unpaid invoices', 'Awaiting payment']].map(([key, label, hint]) => `<article class="stat"><div class="stat-label">${label}<span class="stat-icon">${icon(key)}</span></div><div class="stat-value">${get(key) ? esc(get(key).total ?? get(key).results ?? 0) : '—'}</div><span class="stat-note">${hint}</span></article>`).join('')}</section><div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><h2>Upcoming appointments</h2><p>The next scheduled visits across your hospital</p></div><a class="panel-link" href="#appointments">View all</a></div>${visits.length ? `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Visit</th><th>Status</th></tr></thead><tbody>${visits.map(row => `<tr><td>${person(row.patientName, row.patientId)}</td><td>${date(row.date)}<small class="cell-secondary">${esc(row.startTime)} – ${esc(row.endTime)}</small></td><td>${badge(row.status)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><strong>${get('appointments') ? 'Room for the next visit' : 'Appointments unavailable'}</strong>${get('appointments') ? 'Scheduled appointments will appear here.' : 'Start the appointment service and try again.'}</div>`}</section><div><section class="panel"><div class="panel-head"><h2>Care, without the extra clicks</h2></div><div class="quick-links">${[['patients', 'Patient directory', 'Find someone. Pick up their care.'], ['emr', 'Clinical records', 'Every visit has a story.'], ['lab', 'Laboratory', 'Track samples and review results.'], ['pharmacy', 'Medication inventory', 'Keep essential care in stock.']].map(([key, label, hint]) => `<a class="quick-link" href="#${key}">${icon(key)}<span>${label}<small>${hint}</small></span></a>`).join('')}</div></section><aside class="note"><strong>One workspace. Every step of care.</strong><p>Use the directory to find a patient, book a visit, and follow their records through diagnostics and billing.</p></aside></div></div>`;
+  loadWorkQueues(sequence);
 }
 async function renderServiceStatus() {
   const sequence = ++state.sequence;
@@ -182,7 +183,7 @@ async function renderList() {
     state.rows = response.data?.[config.key] || [];
     const total = response.total ?? response.results ?? state.rows.length;
     $('#list-body').className = '';
-    $('#list-body').innerHTML = `${state.rows.length ? `<div class="table-wrap"><table><thead><tr>${config.columns.map(([label]) => `<th scope="col">${esc(label)}</th>`).join('')}<th scope="col">Details</th></tr></thead><tbody>${state.rows.map((row, index) => `<tr>${config.columns.map(([, render]) => `<td>${render(row)}</td>`).join('')}<td>${actionButton('view', 'View', `data-index="${index}"`, 'secondary small')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><strong>No records to show</strong>Try a different filter, or add the first record to get started.</div>'}<div class="pagination"><span>${esc(total)} ${total === 1 ? 'record' : 'records'}${paging ? ` · Page ${state.view === 'patients' ? state.page - 1 : state.page}` : ''}</span>${paging ? `<div class="pagination-controls"><label>Per page <select id="page-size" aria-label="Records per page">${[5, 10, 20, 50].map(size => `<option ${state.limit === size ? 'selected' : ''}>${size}</option>`).join('')}</select></label>${actionButton('previous', 'Previous', state.page <= 1 ? 'disabled' : '', 'secondary small')}${actionButton('next', 'Next', state.page * state.limit >= total ? 'disabled' : '', 'secondary small')}</div>` : ''}</div>`;
+    $('#list-body').innerHTML = `${state.rows.length ? `<div class="table-wrap"><table><thead><tr>${config.columns.map(([label]) => `<th scope="col">${esc(label)}</th>`).join('')}<th scope="col">Details</th></tr></thead><tbody>${state.rows.map((row, index) => `<tr>${config.columns.map(([, render]) => `<td>${render(row)}</td>`).join('')}<td>${actionButton('view', 'View', `data-index="${index}"`, 'secondary small')}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><strong>No ${esc(config.title.toLowerCase())} to show</strong><p>${Object.values(state.filters).some(Boolean) ? 'No records match these filters. Clear them to see more.' : 'Start with the first record. Saved records will appear here.'}</p>${Object.values(state.filters).some(Boolean) ? actionButton('clear-filters', 'Clear filters', '', 'secondary small') : can(config.roles) ? actionButton('create', config.create, '', 'secondary small') : ''}</div>`}<div class="pagination"><span>${esc(total)} ${total === 1 ? 'record' : 'records'}${paging ? ` · Page ${state.view === 'patients' ? state.page - 1 : state.page}` : ''}</span>${paging ? `<div class="pagination-controls"><label>Per page <select id="page-size" aria-label="Records per page">${[5, 10, 20, 50].map(size => `<option ${state.limit === size ? 'selected' : ''}>${size}</option>`).join('')}</select></label>${actionButton('previous', 'Previous', state.page <= 1 ? 'disabled' : '', 'secondary small')}${actionButton('next', 'Next', state.page * state.limit >= total ? 'disabled' : '', 'secondary small')}</div>` : ''}</div>`;
   } catch (error) { if (sequence === state.sequence && $('#list-body')) { $('#list-body').className = ''; $('#list-body').innerHTML = `<div class="empty"><div class="error" role="alert">${esc(error.message)}</div>${actionButton('refresh', 'Try again', '', 'secondary')}</div>`; } }
 }
 function input(f, value = f.value ?? '', prefix = '') {
@@ -210,7 +211,7 @@ function openDialog(title, content) {
 }
 function formDialog(title, fields, endpoint, method = 'POST', initial = {}) {
   state.form = { fields, endpoint, method };
-  openDialog(title, `<form id="record-form"><div class="dialog-body"><div id="form-error" class="error" role="alert" hidden></div><div class="form-grid">${fields.map(f => renderField(f, initial[f.name])).join('')}</div><div id="reference-options"></div></div><footer class="dialog-footer">${actionButton('close', 'Cancel', '', 'secondary')}<button type="submit" class="button">Save changes</button></footer></form>`);
+  openDialog(title, `<form id="record-form" novalidate><div class="dialog-body"><div id="form-error" class="error" role="alert" hidden></div><div class="form-grid">${renderFormFields(fields, initial, endpoint)}</div><div id="reference-options"></div></div><div class="unsaved-warning" role="alert" hidden><span>You have unsaved changes.</span>${actionButton('keep-editing', 'Keep editing', '', 'secondary small')}${actionButton('discard-changes', 'Discard changes', '', 'danger small')}</div><footer class="dialog-footer">${actionButton('close', 'Cancel', '', 'secondary')}<button type="submit" class="button">Save changes</button></footer></form>`);
   hydrateReferences(fields);
 }
 async function hydrateReferences() {
@@ -305,7 +306,7 @@ function openAction(action, index) {
   const title = ({ cancel: 'Confirm cancellation', delete: 'Deactivate record', collect: 'Collect sample', read: 'Mark notification as read', retry: 'Retry delivery' })[action];
   const suffix = action === 'delete' ? '' : `/${action}`;
   state.form = { fields: [], endpoint: base + suffix, method: action === 'delete' ? 'DELETE' : 'PUT' };
-  openDialog(title, `<form id="record-form"><div class="dialog-body"><div id="form-error" class="error" role="alert" hidden></div><p>${destructive ? 'Confirm this change to the selected record.' : 'Apply this update to the selected record?'} The saved result will be available in the directory.</p></div><footer class="dialog-footer">${actionButton('close', 'Back', '', 'secondary')}<button type="submit" class="button ${destructive ? 'danger' : ''}">Confirm</button></footer></form>`);
+  openDialog(title, `<form id="record-form" novalidate><div class="dialog-body"><div id="form-error" class="error" role="alert" hidden></div><p>${destructive ? 'Confirm this change to the selected record.' : 'Apply this update to the selected record?'} The saved result will be available in the directory.</p></div><footer class="dialog-footer">${actionButton('close', 'Back', '', 'secondary')}<button type="submit" class="button ${destructive ? 'danger' : ''}">Confirm</button></footer></form>`);
 }
 let pendingHistory;
 window.addEventListener('hashchange', () => {
@@ -321,15 +322,17 @@ document.addEventListener('click', async event => {
   if (action === 'chart-record') return beginPatientAction('emr');
   if (action.startsWith('auth-')) return renderAuth(action.slice(5));
   if (action === 'home') { location.hash = 'overview'; shell(); return route(); }
-  if (action === 'close') return $('#dialog').close();
+  if (action === 'close') return closeWorkspaceDialog();
+  if (action === 'discard-changes') return closeWorkspaceDialog(true);
+  if (action === 'keep-editing') { $('#record-form .unsaved-warning').hidden = true; return; }
   if (action === 'menu') { const open = $('#sidebar').classList.toggle('open'); target.setAttribute('aria-expanded', String(open)); return; }
   if (action === 'refresh') return refreshView();
   if (action === 'clear-filters') { state.page = 1; state.filters = {}; return renderList(); }
   if (action === 'previous' || action === 'next') { state.page += action === 'next' ? 1 : -1; return renderList(); }
   if (action === 'create') { const config = configs[state.view]; return formDialog(config.create, config.fields, config.endpoint); }
   if (action === 'view') return viewRecord(Number(target.dataset.index));
-  if (action === 'add-row') { const f = state.form.fields.find(item => item.name === target.dataset.field); target.closest('.repeater').querySelector('.repeat-rows').insertAdjacentHTML('beforeend', repeatRow(f)); return; }
-  if (action === 'remove-row') { const parent = target.closest('.repeat-rows'); if (parent.children.length > 1) target.closest('.repeat-row').remove(); else toast('Keep at least one item.'); return; }
+  if (action === 'add-row') { $('#record-form').dataset.dirty = 'true'; const f = state.form.fields.find(item => item.name === target.dataset.field); target.closest('.repeater').querySelector('.repeat-rows').insertAdjacentHTML('beforeend', repeatRow(f)); return; }
+  if (action === 'remove-row') { $('#record-form').dataset.dirty = 'true'; const parent = target.closest('.repeat-rows'); if (parent.children.length > 1) target.closest('.repeat-row').remove(); else toast('Keep at least one item.'); return; }
   if (action === 'account') {
     try { const response = await api('/auth/profile'); openDialog('Account profile', `<div class="dialog-body">${details(response.data.user)}<div class="record-actions">${actionButton('change-password', 'Change password', '', 'secondary')}</div></div>`); } catch (error) { toast(error.message); }
     return;
@@ -352,7 +355,9 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   if (form.id === 'quick-search') return navigateWorkspace('patients', { search: form.elements.search.value });
   if (form.id === 'filters') { state.filters = Object.fromEntries(new FormData(form)); state.page = 1; return renderList(); }
+  if (form.id === 'record-form' && !validateRecordForm(form)) return;
   const submit = form.querySelector('[type="submit"]');
+  form.dataset.saving = 'true';
   const label = submit.textContent; submit.disabled = true; submit.textContent = 'Please wait…';
   const errorBox = form.querySelector('.error'); errorBox.hidden = true;
   try {
@@ -374,9 +379,10 @@ document.addEventListener('submit', async event => {
       state.refs = {};
       $('#dialog').close(); toast('Changes saved.');
       refreshView();
+      if (current.patientId) openPatientChart(current.patientId);
     }
-  } catch (error) { if (errorBox.isConnected) { errorBox.textContent = error.message; errorBox.hidden = false; } else toast(error.message); }
-  finally { if (submit.isConnected) { submit.disabled = false; submit.textContent = label; } }
+  } catch (error) { if (errorBox.isConnected) { errorBox.textContent = `${error.message}${error.requestId ? ` (Reference: ${error.requestId})` : ''}`; errorBox.hidden = false; if (form.id === 'record-form') serverFormErrors(form, error.fields); } else toast(error.message); }
+  finally { form.dataset.saving = 'false'; if (submit.isConnected) { submit.disabled = false; submit.textContent = label; } }
 });
 async function initializeWorkspace() {
   try {

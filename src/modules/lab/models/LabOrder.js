@@ -32,4 +32,7 @@ labOrderSchema.methods.toJSON = function() {
   return obj;
 };
 
+labOrderSchema.index({ patientId: 1, createdAt: -1 });
+labOrderSchema.index({ status: 1, createdAt: -1 });
+
 export default mongoose.model('LabOrder', labOrderSchema);

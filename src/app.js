@@ -4,6 +4,8 @@ import helmet from "helmet";
 import morgan from "morgan";
 import rateLimit from "express-rate-limit";
 import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
+import AppError from "./common/utils/appError.js";
 import { fileURLToPath } from "node:url";
 import { errorHandler, verifyToken } from "./common/index.js";
 import { connectDb, dbReady } from "./config/db.js";
@@ -32,7 +34,13 @@ if (process.env.VERCEL) app.set("trust proxy", 1);
 
 app.use(helmet());
 app.use(cors());
-app.use(morgan("dev"));
+app.use((req, res, next) => {
+  req.requestId = randomUUID();
+  res.set("X-Request-ID", req.requestId);
+  next();
+});
+morgan.token("request-id", req => req.requestId);
+app.use(morgan(":method :url :status :response-time ms :request-id"));
 
 // Serve the browser app, independent of the working directory.
 // Static assets do not consume the API rate limit; /api remains protected below.
@@ -51,6 +59,13 @@ app.use(express.json());
 // health check
 app.get("/health", (req, res) => {
   res.json({ status: "ok", service: "hms-medico" });
+});
+app.get("/ready", async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    if (process.env.LAZY_DB === "true" || process.env.VERCEL) await connectDb();
+    res.status(dbReady() ? 200 : 503).json({ status: dbReady() ? "ok" : "unavailable", database: dbReady() ? "connected" : "disconnected", requestId: req.requestId });
+  } catch { next(new AppError("Database unavailable. Please try again shortly.", 503)); }
 });
 
 // Explicit training mode: no account or auth database is needed to enter the lab.
@@ -71,12 +86,7 @@ if (process.env.LAZY_DB === "true" || process.env.VERCEL) {
       next();
     } catch (err) {
       console.error("Database connection failed:", err.message);
-      res
-        .status(503)
-        .json({
-          status: "error",
-          message: "Database unavailable. Check MONGODB_URI.",
-        });
+      next(new AppError("Database unavailable. Please try again shortly.", 503));
     }
   });
 }
@@ -139,7 +149,7 @@ app.use("/api/notifications", notificationRoutes);
 
 // 404
 app.use((req, res) => {
-  res.status(404).json({ status: "error", message: "Route not found" });
+  res.status(404).json({ status: "error", message: "Route not found", requestId: req.requestId });
 });
 
 app.use(errorHandler);

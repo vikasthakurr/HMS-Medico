@@ -46,4 +46,6 @@ patientSchema.methods.toJSON = function() {
   return obj;
 };
 
+patientSchema.index({ isActive: 1, createdAt: -1 });
+
 export default mongoose.model('Patient', patientSchema);

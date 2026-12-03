@@ -301,4 +301,14 @@ export const removeDemoData = async () => {
   }
 };
 
+// Replace only the fixed demo IDs; user-created records are retained.
+export const resetDemoData = async () => {
+  const restored = {};
+  for (const [label, Model, docs] of collections) {
+    await Model.bulkWrite(docs.map(doc => ({ replaceOne: { filter: { _id: doc._id }, replacement: clean(doc), upsert: true } })));
+    restored[label] = docs.length;
+  }
+  return restored;
+};
+
 export const hasData = async () => (await Patient.estimatedDocumentCount()) > 0;

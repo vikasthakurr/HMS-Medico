@@ -83,9 +83,12 @@ function infoPair(label, value) {
 function pills(values, fallback = 'None recorded', warning = false) {
   return values?.length ? values.map(value => `<span class="clinical-pill ${warning ? 'warning' : ''}">${esc(value)}</span>`).join('') : `<span class="muted">${fallback}</span>`;
 }
+function patientCareActions() {
+  return `<section class="care-actions" aria-label="Next steps"><span class="detail-label">Next step of care</span><div>${[['lab', 'Order a test', ['admin', 'doctor', 'lab_technician']], ['prescribe', 'Prescribe medication', ['admin', 'doctor']], ['billing', 'Create invoice', ['admin', 'receptionist']], ['dispenses', 'Dispense medication', ['admin', 'pharmacist']]].filter(([, , roles]) => can(roles)).map(([view, label]) => `<button type="button" class="button secondary small" data-patient-action="${view}">${label}</button>`).join('')}</div></section>`;
+}
 function patientSummary(patient) {
   const address = patient.address || {}, contact = patient.emergencyContact || {}, insurance = patient.insurance || {};
-  return `<div class="chart-grid"><section class="chart-card"><h3>${icon('patients')}Patient information</h3>${infoPair('Date of birth', date(patient.dateOfBirth))}${infoPair('Phone', patient.phone)}${infoPair('Email', patient.email)}${infoPair('Address', [address.street, address.city, address.state, address.zipCode, address.country].filter(Boolean).join(', '))}</section><section class="chart-card"><h3>${icon('doctors')}Emergency contact</h3>${infoPair('Contact', contact.name)}${infoPair('Relationship', contact.relation)}${infoPair('Phone', contact.phone)}<h3 class="chart-subheading">Insurance</h3>${infoPair('Provider', insurance.provider)}${infoPair('Policy', insurance.policyNumber)}${infoPair('Valid until', insurance.validTill ? date(insurance.validTill) : '')}</section><section class="chart-card wide"><h3>${icon('emr')}Clinical background</h3><div class="clinical-background"><div><span class="detail-label">Allergies</span><div class="pill-list">${pills(patient.allergies, 'No allergies recorded', true)}</div></div><div><span class="detail-label">Chronic conditions</span><div class="pill-list">${pills(patient.chronicConditions)}</div></div></div></section></div>`;
+  return `${patientCareActions()}<div class="chart-grid"><section class="chart-card"><h3>${icon('patients')}Patient information</h3>${infoPair('Date of birth', date(patient.dateOfBirth))}${infoPair('Phone', patient.phone)}${infoPair('Email', patient.email)}${infoPair('Address', [address.street, address.city, address.state, address.zipCode, address.country].filter(Boolean).join(', '))}</section><section class="chart-card"><h3>${icon('doctors')}Emergency contact</h3>${infoPair('Contact', contact.name)}${infoPair('Relationship', contact.relation)}${infoPair('Phone', contact.phone)}<h3 class="chart-subheading">Insurance</h3>${infoPair('Provider', insurance.provider)}${infoPair('Policy', insurance.policyNumber)}${infoPair('Valid until', insurance.validTill ? date(insurance.validTill) : '')}</section><section class="chart-card wide"><h3>${icon('emr')}Clinical background</h3><div class="clinical-background"><div><span class="detail-label">Allergies</span><div class="pill-list">${pills(patient.allergies, 'No allergies recorded', true)}</div></div><div><span class="detail-label">Chronic conditions</span><div class="pill-list">${pills(patient.chronicConditions)}</div></div></div></section></div>`;
 }
 function encounterCard(record) {
   const vitals = Object.entries(record.vitals || {}).filter(([, value]) => value);
@@ -140,8 +143,118 @@ async function beginPatientAction(view) {
   try { await referenceRecords('patients'); } catch { /* The selected patient is still available for this form. */ }
   if (sequence !== chartSequence || !$('#dialog').open) return;
   state.refs.patients = [...(state.refs.patients || []).filter(row => row._id !== patient._id), patient];
-  formDialog(view === 'appointments' ? 'Book appointment' : 'Create visit record', configs[view].fields, configs[view].endpoint, 'POST', { patientId: patient._id });
+  if (view === 'prescribe') return choosePrescriptionVisit(patient);
+  const cfg = configs[view];
+  formDialog(cfg.create, cfg.fields, cfg.endpoint, 'POST', { patientId: patient._id });
+  state.form.patientId = patient._id;
 }
+
+async function choosePrescriptionVisit(patient) {
+  openDialog('Choose a visit for the prescription', '<div class="dialog-body skeleton">Loading visit records…</div>');
+  const sequence = chartSequence;
+  try {
+    const { data } = await api(`/emr/patient/${encodeURIComponent(patient._id)}`);
+    if (sequence !== chartSequence || !$('#dialog').open) return;
+    state.prescriptionVisits = data.records || [];
+    $('#dialog .dialog-body').classList.remove('skeleton');
+    $('#dialog .dialog-body').innerHTML = `<p class="subtitle">Select the visit to attach medication to ${esc(fullName(patient))}'s clinical record.</p>${state.prescriptionVisits.length ? `<div class="visit-choices">${state.prescriptionVisits.map((record, index) => `<button type="button" class="visit-choice" data-prescription-visit="${index}"><strong>${esc(record.diagnosis || 'Consultation')}</strong><span>${esc(date(record.visitDate))} · ${esc(record.doctorName || 'Care team')}</span><small>${esc(record.prescriptions?.length || 0)} prescriptions recorded</small></button>`).join('')}</div>` : '<div class="empty"><strong>No visit records yet</strong>Create a visit record before prescribing medication.</div>'}`;
+  } catch (error) {
+    if (sequence === chartSequence && $('#dialog').open) $('#dialog .dialog-body').innerHTML = `<div class="error" role="alert">${esc(error.message)}</div>`;
+  }
+}
+function markFieldError(control, message) {
+  const field = control?.closest('.field');
+  if (!field) return;
+  control.setAttribute('aria-invalid', 'true');
+  let hint = field.querySelector('.field-error');
+  if (!hint) { hint = document.createElement('small'); hint.className = 'field-error'; hint.id = `${control.id}-error`; field.append(hint); }
+  hint.textContent = message;
+  control.setAttribute('aria-describedby', hint.id);
+}
+function renderFormFields(fields, initial, endpoint) {
+  const layouts = {
+    '/patients': [['Personal information', ['firstName', 'lastName', 'email', 'phone', 'dateOfBirth', 'gender', 'bloodGroup', 'userId']], ['Clinical background and contacts', null]],
+    '/doctors': [['Contact details', ['firstName', 'lastName', 'email', 'phone']], ['Professional details', null]],
+    '/appointments': [['Patient and care team', ['patientId', 'doctorId']], ['Visit schedule', null]],
+    '/emr': [['Patient and care team', ['patientId', 'doctorId', 'appointmentId']], ['Consultation details', null]],
+    '/lab/orders': [['Patient and care team', ['patientId', 'doctorId', 'recordId']], ['Test details', null]],
+    '/billing': [['Patient and visit', ['patientId', 'recordId']], ['Charges', null]],
+    '/pharmacy/dispense': [['Patient and visit', ['patientId', 'recordId']], ['Medications to dispense', null]]
+  };
+  const layout = layouts[endpoint];
+  if (!layout) return fields.map(f => renderField(f, initial[f.name])).join('');
+  return layout.map(([title, names]) => {
+    const selected = fields.filter(f => names ? names.includes(f.name) : !layout[0][1].includes(f.name));
+    return selected.length ? `<fieldset class="form-section wide"><legend>${esc(title)}</legend><div class="form-grid">${selected.map(f => renderField(f, initial[f.name])).join('')}</div></fieldset>` : '';
+  }).join('');
+}
+function clearFormErrors(form) {
+  form.querySelectorAll('.field-error').forEach(node => node.remove());
+  form.querySelectorAll('[aria-invalid]').forEach(node => { node.removeAttribute('aria-invalid'); node.removeAttribute('aria-describedby'); });
+}
+function clearCorrectedField(control) {
+  if (!control?.validity?.valid) return;
+  control.removeAttribute('aria-invalid'); control.removeAttribute('aria-describedby');
+  control.closest('.field')?.querySelector('.field-error')?.remove();
+  const form = control.closest('#record-form');
+  if (form && !form.querySelector('[aria-invalid="true"]')) form.querySelector('#form-error').hidden = true;
+}
+function validateRecordForm(form) {
+  clearFormErrors(form);
+  const invalid = [...form.elements].filter(control => control.willValidate && !control.validity.valid);
+  invalid.forEach(control => markFieldError(control, control.validationMessage));
+  if (invalid.length) {
+    const box = form.querySelector('#form-error');
+    box.textContent = 'Please check the highlighted fields.'; box.hidden = false;
+    invalid[0].focus();
+  }
+  return !invalid.length;
+}
+function serverFormErrors(form, fields = []) {
+  for (const issue of fields) {
+    let root = form;
+    const path = issue.path || [];
+    for (let index = 0; index < path.length - 1; index++) {
+      const part = path[index];
+      const group = [...root.querySelectorAll('[data-group], [data-repeater]')].find(node => node.dataset.group === String(part) || node.dataset.repeater === String(part));
+      if (!group) break;
+      root = group;
+      if (root.dataset.repeater && Number.isInteger(path[index + 1])) root = root.querySelectorAll('.repeat-row')[path[++index]] || root;
+    }
+    const name = String(path.at(-1));
+    let control = [...root.querySelectorAll('[name]')].find(node => node.name === name);
+    if (control?.type === 'hidden') control = control.closest('.record-picker')?.querySelector('[data-reference-query]');
+    if (control) markFieldError(control, issue.message);
+  }
+  form.querySelector('[aria-invalid="true"]')?.focus();
+}
+function closeWorkspaceDialog(discard = false) {
+  const form = $('#record-form');
+  if (form?.dataset.saving === 'true') return;
+  if (!discard && form?.dataset.dirty === 'true') {
+    const warning = form.querySelector('.unsaved-warning');
+    warning.hidden = false; warning.querySelector('button').focus(); return;
+  }
+  $('#dialog').close();
+}
+function workQueue(title, view, rows, render, empty, filters = {}, available = true) {
+  const href = `#${view}?${new URLSearchParams(filters)}`;
+  return `<section class="panel work-queue"><div class="panel-head"><h2>${esc(title)}</h2><a class="panel-link" href="${esc(href)}">View all</a></div>${!available ? '<div class="empty">This queue is temporarily unavailable. Try refreshing the workspace.</div>' : rows.length ? `<div class="queue-rows">${rows.map(render).join('')}</div>` : `<div class="empty"><strong>${esc(empty)}</strong><a class="panel-link" href="${esc(href)}">Open ${esc(configs[view].title.toLowerCase())}</a></div>`}</section>`;
+}
+async function loadWorkQueues(sequence) {
+  const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const endpoints = [`/appointments?date=${today}&status=scheduled&limit=5`, '/lab/orders?status=ordered&limit=3', '/lab/orders?status=sample_collected&limit=3', '/billing?status=partial&limit=3', '/billing?status=unpaid&limit=3'];
+  const responses = await Promise.allSettled(endpoints.map(endpoint => api(endpoint)));
+  if (sequence !== state.sequence || !$('#work-queues')) return;
+  const data = (index, key) => responses[index].status === 'fulfilled' ? responses[index].value.data?.[key] || [] : [];
+  const entry = (row, subtitle, trailing) => `<article class="queue-row"><div>${person(row.patientName, row.patientId)}<small>${esc(subtitle)}</small></div>${trailing}</article>`;
+  $('#work-queues').className = 'work-queues';
+  $('#work-queues').innerHTML = workQueue("Today's visits", 'appointments', data(0, 'appointments'), row => entry(row, `${row.startTime}–${row.endTime} · ${row.doctorName || 'Care team'}`, badge(row.status)), 'No scheduled visits today', { date: today, status: 'scheduled' }, responses[0].status === 'fulfilled') + workQueue('Pending laboratory work', 'lab', [...data(1, 'orders'), ...data(2, 'orders')], row => entry(row, row.testName, badge(row.status)), 'No pending laboratory work', {}, responses[1].status === 'fulfilled' && responses[2].status === 'fulfilled') + workQueue('Outstanding invoices', 'billing', [...data(3, 'invoices'), ...data(4, 'invoices')], row => entry(row, `Invoice ${shortId(row._id)}`, `<span class="queue-balance">${amount(row.balance)}${badge(row.status)}</span>`), 'No outstanding invoices', {}, responses[3].status === 'fulfilled' && responses[4].status === 'fulfilled');
+}
+document.addEventListener('input', event => { const form = event.target.closest?.('#record-form'); if (form) { form.dataset.dirty = 'true'; clearCorrectedField(event.target); } });
+document.addEventListener('change', event => { const form = event.target.closest?.('#record-form'); if (form) { form.dataset.dirty = 'true'; clearCorrectedField(event.target); } });
+document.addEventListener('cancel', event => { if (event.target.id === 'dialog') { event.preventDefault(); closeWorkspaceDialog(); } }, true);
+window.addEventListener('beforeunload', event => { if ($('#record-form')?.dataset.dirty === 'true') { event.preventDefault(); event.returnValue = ''; } });
 
 document.addEventListener('focusin', event => {
   if (!event.target.matches?.('[data-reference-query]')) return;
@@ -157,20 +270,33 @@ document.addEventListener('input', event => {
   updatePicker(picker, true);
 });
 document.addEventListener('click', event => {
+  const careAction = event.target.closest('[data-patient-action]');
+  if (careAction) return beginPatientAction(careAction.dataset.patientAction);
+  const visit = event.target.closest('[data-prescription-visit]');
+  if (visit) {
+    const record = state.prescriptionVisits?.[Number(visit.dataset.prescriptionVisit)];
+    if (record) {
+      formDialog('Add prescription', [required('medicine', 'Medication'), field('dosage', 'Dosage'), field('frequency', 'Frequency'), field('duration', 'Duration'), note], `/emr/${encodeURIComponent(record._id)}/prescriptions`);
+      state.form.patientId = record.patientId;
+    }
+    return;
+  }
   const picked = event.target.closest('[data-pick-id]');
   if (picked) {
     const picker = picked.closest('.record-picker');
     const row = state.refs[picker.dataset.ref]?.find(item => item._id === picked.dataset.pickId);
     if (!row) return;
     const hidden = picker.querySelector('[data-reference-id]'), query = picker.querySelector('[data-reference-query]');
-    hidden.value = row._id; query.value = recordLabel(row, picker.dataset.ref); query.setCustomValidity('');
+    const form = picker.closest('#record-form'); if (form) form.dataset.dirty = 'true';
+    hidden.value = row._id; query.value = recordLabel(row, picker.dataset.ref); query.setCustomValidity(''); clearCorrectedField(query);
     closePickers();
-    if (hidden.name === 'testId') { const testName = $('#record-form [name="testName"]'); if (testName) testName.value = row.name; }
+    if (hidden.name === 'testId') { const testName = $('#record-form [name="testName"]'); if (testName) { testName.value = row.name; clearCorrectedField(testName); } }
     return;
   }
   const clear = event.target.closest('[data-picker-clear]');
   if (clear) {
     const picker = clear.closest('.record-picker');
+    const form = picker.closest('#record-form'); if (form) form.dataset.dirty = 'true';
     picker.querySelector('[data-reference-id]').value = '';
     const input = picker.querySelector('[data-reference-query]'); input.value = ''; input.setCustomValidity(''); input.focus(); updatePicker(picker, true); return;
   }

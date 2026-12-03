@@ -122,6 +122,11 @@ the selection flow. The header search opens the patient directory with a search
 filter. The frontend remains buildless; `public/workspace.js` provides these
 record-selection and chart components.
 
+The overview includes today's scheduled visits, pending laboratory work, and
+outstanding invoices. Patient charts offer role-appropriate shortcuts for test
+orders, prescribing against a selected visit, invoicing, and dispensing. Forms
+show field-level validation and ask before discarding unsaved edits.
+
 The frontend calls `/api` on the same origin. Ordinary signed-in sessions are
 kept in browser session storage and can refresh using the auth module. Hash
 navigation allows reloading any workspace view without additional server routes.
@@ -143,6 +148,7 @@ upcoming visits. The data lives in `src/seed/demoData.js`.
 ```bash
 npm run seed               # add any missing demo records (safe to re-run)
 npm run seed -- --remove   # delete only the demo records
+npm run seed -- --reset --confirm=DATABASE_NAME  # restore the fixed demo records
 ```
 
 Every demo record has a fixed ID, so seeding never creates duplicates and never
@@ -150,6 +156,25 @@ overwrites records you have edited. Set `SEED_DEMO=true` to load the data
 automatically on startup when the database is empty. This is useful on Vercel,
 where you can't run a script against the deployed database. Demo user accounts
 are not created. Use `LAB_MODE=true`, or register an account.
+
+The reset command replaces only the fixed demo IDs, including their edited or
+deleted fields, and recreates missing demo records. It retains all user-created
+records and accounts. Replace `DATABASE_NAME` with the database name from your
+connection string. Run this command from your terminal; there is no reset API or
+frontend control. Restoring the baseline is a series of per-collection writes;
+if interrupted, rerun the same command to finish. It does not clear an entire
+database or remove records created during a session.
+
+### Operational checks
+
+`/health` checks that the HTTP server responds. `/ready` returns HTTP 200 only
+when the database is connected, otherwise HTTP 503. On Vercel, the readiness
+check establishes the lazy database connection. Both can be used by deployment
+monitoring. Responses include an `X-Request-ID` header for tracing a request in
+server logs; validation errors also include field paths for inline feedback.
+Indexes cover active patient lists, appointments by date and patient, clinical
+history, patient invoices, and laboratory queues. MongoDB creates these declared
+indexes on connection using the existing Mongoose configuration.
 
 ### Deploying to Vercel
 

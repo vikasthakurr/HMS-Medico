@@ -40,4 +40,7 @@ appointmentSchema.index(
   { unique: true, partialFilterExpression: { status: 'scheduled' } }
 );
 
+appointmentSchema.index({ status: 1, date: 1, startTime: 1 });
+appointmentSchema.index({ patientId: 1, date: 1, startTime: 1 });
+
 export default mongoose.model('Appointment', appointmentSchema);
