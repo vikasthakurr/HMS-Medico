@@ -144,13 +144,13 @@ are not created. Use `LAB_MODE=true`, or register an account.
 
 ### Deploying to Vercel
 
-The repository deploys as one Vercel project: `public/` is served as static
-files and `api/index.mjs` runs the whole app as a single serverless function
-(configured in `vercel.json`).
+Vercel's Express support runs `src/app.js` as a single serverless function and
+serves everything in `public/` as static files (`vercel.json` only sets
+`"framework": "express"`). The app connects to the database on the first request.
 
 1. Create a MongoDB Atlas cluster and allow network access from anywhere (`0.0.0.0/0`).
-2. Import the repository in Vercel with the root directory set to the repo root and the framework preset set to **Other**.
-3. Set the environment variables `MONGODB_URI`, `JWT_SECRET` and `LAB_MODE`. Add `SEED_DEMO=true` to start with demo data.
+2. Import the repository in Vercel. Leave **Root Directory** empty (the repo root), and leave **Output Directory**, **Build Command** and **Install Command** at their defaults.
+3. Set the environment variables `MONGODB_URI` (with a database name, e.g. `.../hms?...`), `JWT_SECRET` and `LAB_MODE`. Add `SEED_DEMO=true` to start with demo data.
 4. Deploy.
 
 ## API Reference
@@ -287,7 +287,6 @@ curl http://localhost:3000/api/auth/profile \
 
 ```text
 HMS-Medico/
- api/index.mjs            Vercel serverless entry
  public/                  Browser frontend (served by Express)
  scripts/                 Local database helper
  src/
@@ -302,7 +301,7 @@ HMS-Medico/
        (each: routes/ controllers/ models/ validators/)
  test/                    Frontend and app tests
  .env.example             Environment variables
- vercel.json              Vercel configuration
+ vercel.json              Vercel configuration (framework: express)
 ```
 
 ---

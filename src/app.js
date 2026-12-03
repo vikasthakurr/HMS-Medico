@@ -62,9 +62,9 @@ app.get("/api/workspace", (req, res) => {
   });
 });
 
-// Serverless hosts connect lazily on the first request (LAZY_DB=true).
+// Serverless hosts (Vercel) connect lazily on the first request.
 // Locally, server.js connects before listening.
-if (process.env.LAZY_DB === "true") {
+if (process.env.LAZY_DB === "true" || process.env.VERCEL) {
   app.use("/api", async (req, res, next) => {
     try {
       await connectDb();
