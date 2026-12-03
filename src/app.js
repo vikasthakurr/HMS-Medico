@@ -1,0 +1,147 @@
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import morgan from "morgan";
+import rateLimit from "express-rate-limit";
+import jwt from "jsonwebtoken";
+import { fileURLToPath } from "node:url";
+import { errorHandler, verifyToken } from "./common/index.js";
+import { connectDb, dbReady } from "./config/db.js";
+import authRoutes from "./modules/auth/routes/authRoutes.js";
+import patientRoutes from "./modules/patients/routes/patientRoutes.js";
+import doctorRoutes from "./modules/doctors/routes/doctorRoutes.js";
+import appointmentRoutes from "./modules/appointments/routes/appointmentRoutes.js";
+import emrRoutes from "./modules/emr/routes/emrRoutes.js";
+import labRoutes from "./modules/lab/routes/labRoutes.js";
+import pharmacyRoutes from "./modules/pharmacy/routes/pharmacyRoutes.js";
+import billingRoutes from "./modules/billing/routes/billingRoutes.js";
+import notificationRoutes from "./modules/notifications/routes/notificationRoutes.js";
+
+const app = express();
+const labMode = process.env.LAB_MODE === "true";
+const labUser = {
+  _id: "000000000000000000000001",
+  firstName: "Student",
+  lastName: "Workspace",
+  email: "student@example.invalid",
+  role: "admin",
+};
+
+// Behind a hosting proxy (Vercel) trust one hop so rate limiting sees real client IPs.
+if (process.env.VERCEL) app.set("trust proxy", 1);
+
+app.use(helmet());
+app.use(cors());
+app.use(morgan("dev"));
+
+// Serve the browser app, independent of the working directory.
+// Static assets do not consume the API rate limit; /api remains protected below.
+app.use(express.static(fileURLToPath(new URL("../public/", import.meta.url))));
+
+// rate limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  message: { status: "error", message: "Too many requests, slow down" },
+});
+app.use(limiter);
+
+app.use(express.json());
+
+// health check
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", service: "hms-medico" });
+});
+
+// Explicit training mode: no account or auth database is needed to enter the lab.
+app.get("/api/workspace", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({
+    status: "success",
+    data: { labMode, ...(labMode && { user: labUser }) },
+  });
+});
+
+// Serverless hosts connect lazily on the first request (LAZY_DB=true).
+// Locally, server.js connects before listening.
+if (process.env.LAZY_DB === "true") {
+  app.use("/api", async (req, res, next) => {
+    try {
+      await connectDb();
+      next();
+    } catch (err) {
+      console.error("Database connection failed:", err.message);
+      res
+        .status(503)
+        .json({
+          status: "error",
+          message: "Database unavailable. Check MONGODB_URI.",
+        });
+    }
+  });
+}
+
+// Lab mode: every API request carries a short-lived signed administrator token,
+// so the normal JWT and role middleware in each module keeps working unchanged.
+app.use("/api", (req, res, next) => {
+  if (!labMode) return next();
+  if (!process.env.JWT_SECRET) {
+    return res
+      .status(503)
+      .json({
+        status: "error",
+        message: "Lab access requires JWT_SECRET to be set.",
+      });
+  }
+  req.headers.authorization = `Bearer ${jwt.sign({ id: labUser._id, email: labUser.email, role: labUser.role }, process.env.JWT_SECRET, { expiresIn: "5m" })}`;
+  next();
+});
+
+// Module status for the "Service status" page. A module is online when the database is connected.
+const modules = {
+  auth: "Authentication",
+  patient: "Patients",
+  doctor: "Care team",
+  appointment: "Appointments",
+  emr: "Medical records",
+  lab: "Laboratory",
+  pharmacy: "Pharmacy",
+  billing: "Billing",
+  notification: "Notifications",
+};
+app.get("/api/services", verifyToken, (req, res) => {
+  const status = dbReady() ? "online" : "offline";
+  res.set("Cache-Control", "no-store");
+  res.json({
+    status: "success",
+    data: {
+      services: Object.entries(modules).map(([id, name]) => ({
+        id,
+        name,
+        status,
+        latencyMs: 0,
+      })),
+      checkedAt: new Date().toISOString(),
+    },
+  });
+});
+
+// feature modules
+app.use("/api/auth", authRoutes);
+app.use("/api/patients", patientRoutes);
+app.use("/api/doctors", doctorRoutes);
+app.use("/api/appointments", appointmentRoutes);
+app.use("/api/emr", emrRoutes);
+app.use("/api/lab", labRoutes);
+app.use("/api/pharmacy", pharmacyRoutes);
+app.use("/api/billing", billingRoutes);
+app.use("/api/notifications", notificationRoutes);
+
+// 404
+app.use((req, res) => {
+  res.status(404).json({ status: "error", message: "Route not found" });
+});
+
+app.use(errorHandler);
+
+export default app;

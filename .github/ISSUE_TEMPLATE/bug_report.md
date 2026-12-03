@@ -11,7 +11,7 @@ A clear description of the bug.
 
 ## Service
 
-Which service is affected? (e.g. auth, patient, appointment, gateway)
+Which module is affected? (e.g. auth, patients, appointments)
 
 ## Steps to Reproduce
 

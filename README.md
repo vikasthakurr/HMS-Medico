@@ -27,134 +27,135 @@ Hospital Management System (HMS) web application with doctor scheduling, patient
 
 ### Installation
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/vikasthakurr/HMS-Medico.git
-   cd HMS-Medico
-   ```
-2. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-3. **Run the development server / application:**
-   ```bash
-   npm run dev # or npm start
-   ```
-
-# install dependencies for all services
-npm run install:all
+```bash
+git clone https://github.com/vikasthakurr/HMS-Medico.git
+cd HMS-Medico
+npm install
+cp .env.example .env   # then edit the values
 ```
 
 ### Local database (macOS)
 
-The service `.env.example` files use a local MongoDB instance at
-`127.0.0.1:27017`, with a separate `hms_*` database for each service.
-This workspace has a checksum-verified MongoDB 8.0.38 installation under the
-ignored `.local/mongodb` directory. Start the database and application with:
+The default `MONGODB_URI` uses a local MongoDB instance at `127.0.0.1:27017`
+with a single `hms` database. This workspace has a checksum-verified MongoDB
+8.0.38 installation under the ignored `.local/mongodb` directory. Start the
+database automatically whenever you run `npm start` or `npm run dev` (you can
+also run `npm run db:start` yourself).
 
-```bash
-npm run db:start
-npm start
-```
-
-The database runs in the background, independently of `npm start`, and stores
-data persistently under `.local/mongo-data`. Logs are in `.local/mongo.log`.
-After restarting the computer, run `npm run db:start` again. Check the workspace's
-**Service status** page; all nine services should be online before using records.
+The database runs in the background, independently of the app, and stores data
+persistently under `.local/mongo-data`. Logs are in `.local/mongo.log`. The
+workspace's **Service status** page shows whether the database is connected.
 
 The MongoDB binary and data are intentionally excluded from Git. For a fresh
 checkout, install MongoDB using the [official macOS instructions](https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-os-x/)
 and either start that installation normally or supply its executable with
 `MONGOD_BINARY=/absolute/path/to/mongod npm run db:start`.
 
+## Architecture
+
+HMS Medico is a **modular monolith**: one Node.js (Express) application, one
+`package.json`, one process and one MongoDB database. Each feature lives in its
+own module under `src/modules/` with its own routes, controllers, models and
+validators. Shared middleware and helpers live in `src/common/`.
+
 ## Environment Variables
 
-Every service has a `.env.example` file. Copy it to `.env` in each service folder and fill in your values.
+Copy `.env.example` to `.env` in the repository root.
 
-```bash
-# example for one service
-cp services/auth-service/.env.example services/auth-service/.env
-```
+| Variable      | Description                                                              |
+| ------------- | ------------------------------------------------------------------------ |
+| `PORT`        | Port the app runs on (default `3000`)                                    |
+| `NODE_ENV`    | `development` or `production`                                            |
+| `MONGODB_URI` | MongoDB connection string (local, or Atlas). Include a database name, e.g. `.../hms?...` |
+| `JWT_SECRET`  | Secret for signing/verifying JWTs                                        |
+| `LAB_MODE`    | `true` skips login and gives everyone administrator access (see below)   |
+| `SEED_DEMO`   | `true` loads the demo data on startup if the database is empty           |
 
-To copy every service's example at once (from the repo root):
-
-```bash
-for d in gateway services/*/; do
-  [ -f "$d/.env.example" ] && cp -n "$d/.env.example" "$d/.env"
-done
-```
-
-Common variables:
-
-| Variable      | Description                                           |
-| ------------- | ----------------------------------------------------- |
-| `PORT`        | Port the service runs on                              |
-| `NODE_ENV`    | `development` or `production`                         |
-| `MONGODB_URI` | MongoDB connection string for that service's database |
-| `JWT_SECRET`  | Secret for signing/verifying JWTs                     |
-
-> **Important:** `JWT_SECRET` must be **identical** across the gateway and all services, otherwise tokens issued by the auth service won't verify at the gateway. Never commit real secrets — `.env` files are gitignored.
+> Never commit real secrets. `.env` files are gitignored.
 
 ## Running the Project
 
-Make sure MongoDB is reachable and every service has its `.env` set up.
-
 ```bash
-# run all services together (with hot reload)
-npm run dev
-
-# or run in production mode
+npm install                # first time only
+cp .env.example .env       # first time only, then edit the values
 npm start
-
-# run a single service
-npm run dev:auth
-npm run dev:patient
-# ...etc
 ```
 
-Once running, the gateway is at `http://localhost:3000`. Every service also exposes a `/health` endpoint.
+`npm start` does everything: it starts the local MongoDB if `MONGODB_URI` points
+at this machine (it does nothing for an Atlas URI), connects, loads the demo data
+when `SEED_DEMO=true` and the database is empty, and starts the server. Express
+serves both the API and the frontend, so open `http://localhost:3000`.
+
+```bash
+npm run dev     # same, with auto-restart on file changes
+npm test        # tests
+```
+
+`GET /health` reports that the app is up.
 
 ### Browser workspace
 
-Open `http://localhost:3000/` to use the Medico frontend. The gateway serves
-`gateway/public` using Express static middleware; there is no separate frontend
-server, build step, or frontend dependency installation.
+Open `http://localhost:3000/` to use the Medico frontend. Express serves the
+`public/` folder; there is no separate frontend server or build step.
 
-For shared workspace access, set `LAB_MODE=true` in `gateway/.env` (also shown in
-the example). The workspace automatically opens with shared administrator access:
-no login, registration, or auth database account is needed. The gateway supplies
-a signed identity to downstream services. Every visitor has the same access.
+For shared workspace access, set `LAB_MODE=true` in `.env` (also shown in the
+example). The workspace automatically opens with shared administrator access:
+no login, registration, or auth database account is needed. The app attaches a
+signed administrator identity to every API request. Every visitor has the same
+access, so do not use real patient data and do not expose it publicly.
 
-Set `LAB_MODE=false` and restart the gateway to restore ordinary authentication.
-In that mode, the homepage opens to a visitor dashboard, and you sign in to access
-live records. Use the sidebar for patients, the care team,
-appointments, medical records, laboratory, pharmacy, billing, and notifications.
-The laboratory includes a test catalog, and pharmacy includes dispensing.
-Available buttons follow the signed-in account's role. Records open in a detail
-dialog with the corresponding actions, such as adding prescriptions, entering
-results, restocking medications, and recording payments.
+Set `LAB_MODE=false` and restart to restore ordinary authentication. In that
+mode, the homepage opens to a visitor dashboard, and you sign in to access live
+records. Use the sidebar for patients, the care team, appointments, medical
+records, laboratory, pharmacy, billing, and notifications. The laboratory
+includes a test catalog, and pharmacy includes dispensing. Available buttons
+follow the signed-in account's role. Records open in a detail dialog with the
+corresponding actions, such as adding prescriptions, entering results,
+restocking medications, and recording payments.
 
-The frontend calls `/api` on the same origin. Ordinary signed-in sessions are kept in browser
-session storage and can refresh using the existing auth service. Hash navigation
-allows reloading any workspace view without additional server routes.
+The frontend calls `/api` on the same origin. Ordinary signed-in sessions are
+kept in browser session storage and can refresh using the auth module. Hash
+navigation allows reloading any workspace view without additional server routes.
 
-The gateway can serve the workspace even when a data service is unavailable.
-Using live records still requires all relevant services to connect to
-MongoDB. If startup reports `querySrv ENOTFOUND`, correct the `MONGODB_URI`
-hostname in each affected service's `.env`, then restart the stack.
+The sidebar's **Service status** page lists all nine modules and shows them as
+online when the database is connected. Admin/analytics remains unimplemented.
+The frontend tests compare the available workflows with all 51 routes across the
+eight business modules.
 
-Run the frontend and gateway checks with `npm test --prefix gateway`.
+### Demo data
 
-The sidebar's **Service status** page checks the `/health` endpoint of all nine
-implemented services through the gateway. It reports HTTP availability and can
-be refreshed without opening individual service ports. Admin/analytics remains
-unimplemented. The frontend checks compare its available workflows with all 51
-routes across the eight business services. Authentication workflows remain
-available in normal mode; shared workspace mode uses automatic administrator access.
+The repository includes hardcoded demo data: 8 patients, 7 staff (doctors, a
+nurse, a lab technician and a pharmacist), 11 appointments, 4 medical records,
+8 lab tests and 4 lab orders, 10 medications (two below reorder level),
+2 dispenses, 5 invoices (paid, partial, unpaid and cancelled) and 5 notifications.
+Appointment dates are relative to today, so there are always past, current and
+upcoming visits. The data lives in `src/seed/demoData.js`.
+
+```bash
+npm run seed               # add any missing demo records (safe to re-run)
+npm run seed -- --remove   # delete only the demo records
+```
+
+Every demo record has a fixed ID, so seeding never creates duplicates and never
+overwrites records you have edited. Set `SEED_DEMO=true` to load the data
+automatically on startup when the database is empty. This is useful on Vercel,
+where you can't run a script against the deployed database. Demo user accounts
+are not created. Use `LAB_MODE=true`, or register an account.
+
+### Deploying to Vercel
+
+The repository deploys as one Vercel project: `public/` is served as static
+files and `api/index.mjs` runs the whole app as a single serverless function
+(configured in `vercel.json`).
+
+1. Create a MongoDB Atlas cluster and allow network access from anywhere (`0.0.0.0/0`).
+2. Import the repository in Vercel with the root directory set to the repo root and the framework preset set to **Other**.
+3. Set the environment variables `MONGODB_URI`, `JWT_SECRET` and `LAB_MODE`. Add `SEED_DEMO=true` to start with demo data.
+4. Deploy.
 
 ## API Reference
 
-All requests go through the gateway at `http://localhost:3000`. Protected routes require an `Authorization: Bearer <token>` header.
+All requests go to the app at `http://localhost:3000`. Protected routes require an `Authorization: Bearer <token>` header.
 
 ### Auth (`/api/auth`)
 
@@ -255,12 +256,14 @@ All requests go through the gateway at `http://localhost:3000`. Protected routes
 | Method | Endpoint     | Auth                                        | Description                              |
 | ------ | ------------ | ------------------------------------------- | ---------------------------------------- |
 | POST   | `/`          | admin, doctor, receptionist, lab_technician | Send a notification (email/SMS)          |
-| GET    | `/`          | Any logged-in                               | List / filter by recipient, type, status |
-| GET    | `/:id`       | Any logged-in                               | Get one                                  |
-| PUT    | `/:id/read`  | Any logged-in                               | Mark as read                             |
+| GET    | `/`          | Any logged-in (staff see all, others only their own) | List / filter by recipient, type, status. `limit` is capped at 100 |
+| GET    | `/:id`       | Any logged-in (own only, unless staff)      | Get one                                  |
+| PUT    | `/:id/read`  | Any logged-in (own only, unless staff)      | Mark as read                             |
 | PUT    | `/:id/retry` | admin, receptionist                         | Retry a failed notification              |
 
-> The notification service simulates sending by logging to the console. Swap in a real email/SMS provider (nodemailer, SendGrid, Twilio) in `src/utils/sender.js`.
+> Staff means admin, doctor, receptionist and lab technician. The recipient must be an email address for `email` and a phone number for `sms`.
+>
+> The notifications module simulates sending by logging to the console. Swap in a real email/SMS provider (nodemailer, SendGrid, Twilio) in `src/modules/notifications/utils/sender.js`.
 
 ### Example: register and log in
 
@@ -284,17 +287,22 @@ curl http://localhost:3000/api/auth/profile \
 
 ```text
 HMS-Medico/
- .editorconfig
- .github
- .gitignore
- CODE_OF_CONDUCT.md
- CONTRIBUTING.md
- LICENSE
- README.md
- gateway
- package-lock.json
- package.json
- ... (2 more items)
+ api/index.mjs            Vercel serverless entry
+ public/                  Browser frontend (served by Express)
+ scripts/                 Local database helper
+ src/
+   seed/demoData.js       Hardcoded demo data
+   app.js                 Express app: middleware and module routes
+   server.js              Connects to MongoDB and starts the server
+   config/db.js           MongoDB connection
+   common/                Shared middleware, errors, helpers
+   modules/
+     auth/  patients/  doctors/  appointments/  emr/
+     lab/   pharmacy/  billing/  notifications/
+       (each: routes/ controllers/ models/ validators/)
+ test/                    Frontend and app tests
+ .env.example             Environment variables
+ vercel.json              Vercel configuration
 ```
 
 ---

@@ -22,4 +22,4 @@ Closes #
 
 ## How Has This Been Tested?
 
-Describe the tests or manual steps you ran (e.g. curl commands against the gateway).
+Describe the tests or manual steps you ran (e.g. curl commands against the app).
