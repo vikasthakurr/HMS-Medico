@@ -13,6 +13,7 @@ const paths = {
   pharmacy: 'M9 15 15 9 M4 10a5.7 5.7 0 0 0 8 8l6-6a5.7 5.7 0 0 0-8-8z',
   billing: 'M5 2h14v20l-3-2-4 2-4-2-3 2z M9 7h6 M9 11h6 M9 15h3',
   notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4',
+  search: 'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   plus: 'M12 5v14 M5 12h14', refresh: 'M20 7v5h-5 M4 17v-5h5 M6 6a8 8 0 0 1 13 2 M18 18a8 8 0 0 1-13-2',
   logout: 'M9 4H4v16h5 M14 8l4 4-4 4 M9 12h12', close: 'M6 6l12 12 M18 6 6 18', menu: 'M4 6h16 M4 12h16 M4 18h16'
 };
@@ -28,13 +29,13 @@ const date = value => value && !Number.isNaN(new Date(value).getTime()) ? new Da
 const amount = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value) || 0);
 const fullName = row => [row.firstName, row.lastName].filter(Boolean).join(' ') || row.name || 'Unnamed';
 const shortId = value => String(value || '—').slice(-8);
-const person = (name, id) => `<span class="cell-name"><span class="avatar">${esc(String(name || '?').split(' ').map(part => part[0]).slice(0, 2).join('').toUpperCase())}</span><span>${esc(name || shortId(id))}<small class="cell-secondary">${esc(shortId(id))}</small></span></span>`;
+const person = (name, id, type = 'patient') => `<span class="cell-name"><span class="avatar ${avatarClass(name)}">${esc(initials(name || '?'))}</span><span>${type === 'patient' && id ? `<button type="button" class="patient-link" data-action="patient-profile" data-id="${esc(id)}">${esc(name || shortId(id))}</button>` : esc(name || shortId(id))}<small class="cell-secondary">${type === 'patient' ? 'Patient' : 'Care team'} · ${esc(shortId(id))}</small></span></span>`;
 const badge = value => `<span class="badge ${esc(String(value || '').replace(/[^a-z_]/g, ''))}">${esc(String(value || 'unknown').replaceAll('_', ' '))}</span>`;
 const plain = value => esc(value || '—');
 
 const configs = {
   patients: { title: 'Patients', subtitle: 'A clear view of every patient in your care.', endpoint: '/patients', key: 'patients', create: 'Add patient', roles: ['admin', 'receptionist', 'doctor'], filters: [field('search', 'Search patients', 'search', { placeholder: 'Name, email or phone' })], fields: [required('firstName', 'First name'), required('lastName', 'Last name'), field('email', 'Email', 'email'), required('phone', 'Phone', 'tel'), required('dateOfBirth', 'Date of birth', 'date'), required('gender', 'Gender', 'select', { options: ['female', 'male', 'other'] }), field('bloodGroup', 'Blood group', 'select', { options: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] }), field('userId', 'Linked account ID'), field('allergies', 'Allergies', 'csv'), field('chronicConditions', 'Chronic conditions', 'csv')], columns: [['Patient', row => person(fullName(row), row._id)], ['Contact', row => `${plain(row.email)}<small class="cell-secondary">${plain(row.phone)}</small>`], ['Date of birth', row => date(row.dateOfBirth)], ['Gender', row => plain(row.gender)], ['Blood group', row => plain(row.bloodGroup)]] },
-  doctors: { title: 'Care team', subtitle: 'People, specializations and schedules, together.', endpoint: '/doctors', key: 'doctors', create: 'Add team member', roles: ['admin'], filters: [field('search', 'Search care team', 'search'), field('department', 'Department'), field('specialization', 'Specialization')], fields: [required('firstName', 'First name'), required('lastName', 'Last name'), required('email', 'Email', 'email'), required('phone', 'Phone', 'tel'), field('staffType', 'Staff type', 'select', { options: ['doctor', 'nurse', 'lab_technician', 'pharmacist'], value: 'doctor' }), field('department', 'Department'), field('specialization', 'Specialization'), field('licenseNumber', 'License number'), field('consultationFee', 'Consultation fee', 'number'), field('experienceYears', 'Years of experience', 'number'), field('userId', 'Linked account ID')], columns: [['Team member', row => person(fullName(row), row._id)], ['Department', row => plain(row.department)], ['Specialization', row => plain(row.specialization)], ['Role', row => badge(row.staffType)], ['Consultation', row => amount(row.consultationFee)]] },
+  doctors: { title: 'Care team', subtitle: 'People, specializations and schedules, together.', endpoint: '/doctors', key: 'doctors', create: 'Add team member', roles: ['admin'], filters: [field('search', 'Search care team', 'search'), field('department', 'Department'), field('specialization', 'Specialization')], fields: [required('firstName', 'First name'), required('lastName', 'Last name'), required('email', 'Email', 'email'), required('phone', 'Phone', 'tel'), field('staffType', 'Staff type', 'select', { options: ['doctor', 'nurse', 'lab_technician', 'pharmacist'], value: 'doctor' }), field('department', 'Department'), field('specialization', 'Specialization'), field('licenseNumber', 'License number'), field('consultationFee', 'Consultation fee', 'number'), field('experienceYears', 'Years of experience', 'number'), field('userId', 'Linked account ID')], columns: [['Team member', row => person(fullName(row), row._id, 'doctor')], ['Department', row => plain(row.department)], ['Specialization', row => plain(row.specialization)], ['Role', row => badge(row.staffType)], ['Consultation', row => amount(row.consultationFee)]] },
   appointments: { title: 'Appointments', subtitle: 'Keep every visit on schedule.', endpoint: '/appointments', key: 'appointments', create: 'Book appointment', filters: [field('date', 'Date', 'date'), field('patientId', 'Patient ID'), field('doctorId', 'Doctor ID'), field('status', 'Status', 'select', { options: ['scheduled', 'completed', 'cancelled', 'no_show'] })], fields: [patientRef, doctorRef, required('date', 'Visit date', 'date'), required('startTime', 'Start time', 'time'), required('endTime', 'End time', 'time'), field('reason', 'Reason for visit', 'textarea')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Doctor', row => plain(row.doctorName || shortId(row.doctorId))], ['Visit', row => `${date(row.date)}<small class="cell-secondary">${esc(row.startTime)} – ${esc(row.endTime)}</small>`], ['Status', row => badge(row.status)]] },
   emr: { title: 'Medical records', subtitle: 'The complete story behind every visit.', endpoint: '/emr', key: 'records', create: 'Create record', roles: ['admin', 'doctor'], filters: [field('patientId', 'Patient ID'), field('doctorId', 'Doctor ID'), field('history', 'View', 'select', { options: [['', 'All records'], ['yes', 'Patient history']] })], fields: [patientRef, doctorRef, field('visitDate', 'Visit date', 'date'), field('appointmentId', 'Appointment ID'), field('symptoms', 'Symptoms', 'csv'), field('diagnosis', 'Diagnosis', 'textarea'), note, field('followUpDate', 'Follow-up date', 'date')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Visit date', row => date(row.visitDate)], ['Diagnosis', row => plain(row.diagnosis)], ['Prescriptions', row => esc(row.prescriptions?.length || 0)], ['Lab orders', row => esc(row.labOrders?.length || 0)]] },
   lab: { title: 'Lab orders', subtitle: 'From sample collection to results.', endpoint: '/lab/orders', key: 'orders', create: 'Order test', roles: ['admin', 'doctor'], filters: [field('patientId', 'Patient ID'), field('status', 'Status', 'select', { options: ['ordered', 'sample_collected', 'completed', 'cancelled'] })], fields: [patientRef, field('doctorId', 'Doctor', 'text', { ref: 'doctors' }), required('testId', 'Lab test', 'text', { ref: 'tests' }), required('testName', 'Test name'), field('recordId', 'Medical record ID')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Test', row => plain(row.testName)], ['Ordered', row => date(row.createdAt)], ['Status', row => badge(row.status)], ['Result', row => plain(row.result)]] },
@@ -55,6 +56,7 @@ configs.doctors.filters.push(field('staffType', 'Staff type', 'select', { option
 configs.emr.fields.push(field('vitals', 'Vitals', 'group', { fields: [field('bloodPressure', 'Blood pressure'), field('temperature', 'Temperature'), field('pulse', 'Pulse'), field('weight', 'Weight'), field('height', 'Height')] }));
 let savedSession;
 try { savedSession = JSON.parse(sessionStorage.getItem('medico.session') || 'null'); } catch { savedSession = null; }
+for (const config of Object.values(configs)) config.filters = config.filters.map(f => f.name === 'patientId' ? { ...f, label: 'Patient', ref: 'patients' } : f.name === 'doctorId' ? { ...f, label: 'Doctor', ref: 'doctors' } : f);
 const state = { session: savedSession?.accessToken && savedSession?.user ? savedSession : null, page: 1, limit: 10, filters: {}, rows: [], view: 'overview', sequence: 0, refs: {}, form: null };
 let refreshPromise;
 let toastTimer;
@@ -94,15 +96,17 @@ function renderAuth(mode = 'login') {
 }
 function shell() {
   const user = state.session?.user || { firstName: 'Visitor', role: 'Guest' };
-  $('#app').innerHTML = `<aside class="sidebar" id="sidebar">${brand()}<div class="nav-label">WORKSPACE</div><nav class="nav" aria-label="Main navigation">${[['overview', 'Overview'], ['patients', 'Patients'], ['doctors', 'Care team'], ['appointments', 'Appointments'], ['emr', 'Medical records'], ['lab', 'Laboratory'], ['pharmacy', 'Pharmacy'], ['billing', 'Billing'], ['notifications', 'Notifications'], ['services', 'Service status']].map(([key, title]) => `<a href="#${key}" data-nav="${key}">${icon(key)}<span>${title}</span></a>`).join('')}</nav><div class="side-footer"><strong>Care comes first.</strong>Everything else, in one place.</div></aside><main class="main"><header class="topbar"><button type="button" class="icon-button mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-expanded="false">${icon('menu')}</button><div class="breadcrumb">Workspace<span>/</span><strong id="breadcrumb">Overview</strong></div><div class="top-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long' })}</span>${state.session && !state.session.labMode ? `<button type="button" class="icon-button" data-action="account" aria-label="Account settings">${icon('doctors')}</button>` : ''}<div class="user"><span class="avatar">${esc((user.firstName?.[0] || '') + (user.lastName?.[0] || ''))}</span><div><div class="user-name">${esc(fullName(user))}</div><div class="user-role">${esc(user.role?.replaceAll('_', ' '))}</div></div></div>${state.session?.labMode ? '<span class="badge">Student lab</span>' : state.session ? `<button type="button" class="icon-button" data-action="logout" aria-label="Sign out">${icon('logout')}</button>` : actionButton('auth-login', 'Sign in')}</div></header><div class="content" id="content" aria-live="polite"></div></main>`;
+  $('#app').innerHTML = `<aside class="sidebar" id="sidebar">${brand()}<div class="nav-label">WORKSPACE</div><nav class="nav" aria-label="Main navigation">${[['overview', 'Overview'], ['patients', 'Patients'], ['doctors', 'Care team'], ['appointments', 'Appointments'], ['emr', 'Medical records'], ['lab', 'Laboratory'], ['pharmacy', 'Pharmacy'], ['billing', 'Billing'], ['notifications', 'Notifications'], ['services', 'Service status']].map(([key, title]) => `<a href="#${key}" data-nav="${key}">${icon(key)}<span>${title}</span></a>`).join('')}</nav><div class="side-footer"><strong>Care comes first.</strong>Everything else, in one place.</div></aside><main class="main"><header class="topbar"><button type="button" class="icon-button mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-expanded="false">${icon('menu')}</button><div class="breadcrumb">Workspace<span>/</span><strong id="breadcrumb">Overview</strong></div><form id="quick-search" class="quick-search">${icon('search')}<input type="search" name="search" aria-label="Find a patient" placeholder="Find a patient…"><span aria-hidden="true">Search</span></form><div class="top-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long' })}</span>${state.session && !state.session.labMode ? `<button type="button" class="icon-button" data-action="account" aria-label="Account settings">${icon('doctors')}</button>` : ''}<div class="user"><span class="avatar">${esc((user.firstName?.[0] || '') + (user.lastName?.[0] || ''))}</span><div><div class="user-name">${esc(fullName(user))}</div><div class="user-role">${esc(user.role?.replaceAll('_', ' '))}</div></div></div>${state.session?.labMode ? '<span class="badge">Student lab</span>' : state.session ? `<button type="button" class="icon-button" data-action="logout" aria-label="Sign out">${icon('logout')}</button>` : actionButton('auth-login', 'Sign in')}</div></header><div class="content" id="content" aria-live="polite"></div></main>`;
 }
 function heading(title, subtitle, controls = '') { return `<div class="page-heading"><div><div class="eyebrow">HOSPITAL WORKSPACE</div><h1>${esc(title)}</h1><p class="subtitle">${esc(subtitle)}</p></div>${controls}</div>`; }
 const footer = () => '<footer class="page-footer"><span>HMS Medico · A connected care workspace</span><span>Patient care, thoughtfully organized.</span></footer>';
 function route() {
   if (!$('#content')) shell();
-  const next = location.hash.slice(1).split('?')[0] || 'overview';
+  const [viewName, query = ''] = location.hash.slice(1).split('?');
+  const next = viewName || 'overview';
   state.view = next === 'overview' || next === 'services' || configs[next] ? next : 'overview';
-  state.page = 1; state.filters = {}; state.rows = [];
+  const allowedFilters = new Set(configs[state.view]?.filters.map(f => f.name) || []);
+  state.page = 1; state.filters = Object.fromEntries([...new URLSearchParams(query)].filter(([key]) => allowedFilters.has(key))); state.rows = [];
   const activeNav = ['tests'].includes(state.view) ? 'lab' : state.view === 'dispenses' ? 'pharmacy' : state.view;
   document.querySelectorAll('[data-nav]').forEach(link => { link.classList.toggle('active', link.dataset.nav === activeNav); link.dataset.nav === activeNav ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'); });
   const viewTitle = state.view === 'services' ? 'Service status' : configs[state.view]?.title || 'Overview';
@@ -161,6 +165,7 @@ async function renderList() {
   const sequence = ++state.sequence;
   const config = configs[state.view];
   $('#content').innerHTML = `${heading(config.title, config.subtitle, can(config.roles) ? `<button class="button" type="button" data-action="create">${icon('plus')}${config.create}</button>` : '')}<section class="panel"><form id="filters" class="toolbar">${config.filters.map(f => `<label>${esc(f.label)}${input(f, state.filters[f.name] ?? '', 'filter-')}</label>`).join('')}<button type="submit" class="button secondary">Apply filters</button>${actionButton('clear-filters', 'Clear', '', 'secondary')}${toolbarExtras()}</form><div id="list-body" class="skeleton">Loading ${esc(config.title.toLowerCase())}…</div></section>${footer()}`;
+  hydrateRecordPickers($('#filters'));
   try {
     const params = new URLSearchParams(Object.entries(state.filters).filter(([key, value]) => value && !['history', 'lowStock'].includes(key)));
     let endpoint = config.endpoint;
@@ -181,6 +186,7 @@ async function renderList() {
   } catch (error) { if (sequence === state.sequence && $('#list-body')) { $('#list-body').className = ''; $('#list-body').innerHTML = `<div class="empty"><div class="error" role="alert">${esc(error.message)}</div>${actionButton('refresh', 'Try again', '', 'secondary')}</div>`; } }
 }
 function input(f, value = f.value ?? '', prefix = '') {
+  if (f.ref) return recordPicker(f, value, prefix);
   const attrs = `name="${esc(f.name)}" id="${prefix}${esc(f.name)}" ${f.required ? 'required' : ''} ${f.minLength ? `minlength="${f.minLength}"` : ''}`;
   if (f.type === 'select') return `<select ${attrs}>${!f.required || value === '' ? '<option value="">Select…</option>' : ''}${f.options.map(option => { const [key, label] = Array.isArray(option) ? option : [option, option.replaceAll('_', ' ')]; return `<option value="${esc(key)}" ${String(key) === String(value) ? 'selected' : ''}>${esc(label)}</option>`; }).join('')}</select>`;
   if (f.type === 'textarea') return `<textarea ${attrs}>${esc(value)}</textarea>`;
@@ -196,7 +202,9 @@ function renderField(f, value) {
 function repeatRow(f, value = {}) { return `<div class="repeat-row">${f.fields.map(child => renderField(child, value[child.name])).join('')}${actionButton('remove-row', 'Remove item', '', 'secondary small')}</div>`; }
 function openDialog(title, content) {
   const dialog = $('#dialog');
+  chartSequence++;
   if (dialog.open) dialog.close();
+  dialog.classList.remove('patient-chart');
   dialog.innerHTML = `<header class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="icon-button" data-action="close" aria-label="Close dialog">${icon('close')}</button></header>${content}`;
   dialog.showModal();
 }
@@ -205,21 +213,10 @@ function formDialog(title, fields, endpoint, method = 'POST', initial = {}) {
   openDialog(title, `<form id="record-form"><div class="dialog-body"><div id="form-error" class="error" role="alert" hidden></div><div class="form-grid">${fields.map(f => renderField(f, initial[f.name])).join('')}</div><div id="reference-options"></div></div><footer class="dialog-footer">${actionButton('close', 'Cancel', '', 'secondary')}<button type="submit" class="button">Save changes</button></footer></form>`);
   hydrateReferences(fields);
 }
-async function hydrateReferences(fields) {
-  const refs = new Set(fields.flatMap(f => f.fields ? f.fields.map(child => child.ref) : [f.ref]).filter(Boolean));
-  const container = $('#reference-options');
-  for (const ref of refs) {
-    const cfg = configs[ref === 'drugs' ? 'pharmacy' : ref];
-    try {
-      const response = await api(`${cfg.endpoint}?limit=100`);
-      if (!container.isConnected) return;
-      state.refs[ref] = response.data?.[cfg.key] || [];
-      const list = document.createElement('datalist'); list.id = `ref-${ref}`;
-      list.innerHTML = state.refs[ref].map(row => `<option value="${esc(row._id)}">${esc(fullName(row))}</option>`).join('');
-      container.append(list);
-    } catch (error) { if (container.isConnected) { const hint = document.createElement('p'); hint.className = 'subtitle'; hint.textContent = `${ref} suggestions unavailable: ${error.message} You can enter a record ID manually.`; container.append(hint); } }
-  }
+async function hydrateReferences() {
+  return hydrateRecordPickers($('#record-form'));
 }
+
 function serialize(fields, parent) {
   const body = {};
   for (const f of fields) {
@@ -319,6 +316,9 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target || target.disabled) return;
   const action = target.dataset.action;
+  if (action === 'patient-profile') return openPatientChart(target.dataset.id);
+  if (action === 'chart-book') return beginPatientAction('appointments');
+  if (action === 'chart-record') return beginPatientAction('emr');
   if (action.startsWith('auth-')) return renderAuth(action.slice(5));
   if (action === 'home') { location.hash = 'overview'; shell(); return route(); }
   if (action === 'close') return $('#dialog').close();
@@ -347,9 +347,10 @@ document.addEventListener('change', event => {
   if (event.target.name === 'testId') { const test = state.refs.tests?.find(item => item._id === event.target.value); const nameInput = $('#record-form [name="testName"]'); if (test && nameInput) nameInput.value = test.name; }
 });
 document.addEventListener('submit', async event => {
-  if (!['auth-form', 'record-form', 'filters'].includes(event.target.id)) return;
+  if (!['auth-form', 'record-form', 'filters', 'quick-search'].includes(event.target.id)) return;
   event.preventDefault();
   const form = event.target;
+  if (form.id === 'quick-search') return navigateWorkspace('patients', { search: form.elements.search.value });
   if (form.id === 'filters') { state.filters = Object.fromEntries(new FormData(form)); state.page = 1; return renderList(); }
   const submit = form.querySelector('[type="submit"]');
   const label = submit.textContent; submit.disabled = true; submit.textContent = 'Please wait…';
@@ -370,6 +371,7 @@ document.addEventListener('submit', async event => {
       const current = state.form;
       const body = serialize(current.fields, form);
       await api(current.endpoint, { method: current.method, body });
+      state.refs = {};
       $('#dialog').close(); toast('Changes saved.');
       refreshView();
     }

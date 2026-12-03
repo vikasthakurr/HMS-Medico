@@ -113,6 +113,15 @@ follow the signed-in account's role. Records open in a detail dialog with the
 corresponding actions, such as adding prescriptions, entering results,
 restocking medications, and recording payments.
 
+Patient names open a chart with contact information, allergies, emergency
+contacts, insurance, visit history, lab results, dispensed medications, and
+invoices. Related sections link directly to filtered workspace views. Booking
+and visit-record forms can start from the chart with the patient already selected.
+Searchable patient, doctor, medication, and test selectors keep record IDs out of
+the selection flow. The header search opens the patient directory with a search
+filter. The frontend remains buildless; `public/workspace.js` provides these
+record-selection and chart components.
+
 The frontend calls `/api` on the same origin. Ordinary signed-in sessions are
 kept in browser session storage and can refresh using the auth module. Hash
 navigation allows reloading any workspace view without additional server routes.
@@ -125,9 +134,9 @@ eight business modules.
 ### Demo data
 
 The repository includes hardcoded demo data: 8 patients, 7 staff (doctors, a
-nurse, a lab technician and a pharmacist), 11 appointments, 4 medical records,
-8 lab tests and 4 lab orders, 10 medications (two below reorder level),
-2 dispenses, 5 invoices (paid, partial, unpaid and cancelled) and 5 notifications.
+nurse, a lab technician and a pharmacist), 14 appointments, 8 medical records,
+8 lab tests and 6 lab orders, 11 medications (two below reorder level),
+2 dispenses, 7 invoices (paid, partial, unpaid and cancelled) and 5 notifications.
 Appointment dates are relative to today, so there are always past, current and
 upcoming visits. The data lives in `src/seed/demoData.js`.
 

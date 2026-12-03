@@ -244,6 +244,27 @@ const notifications = [
   { recipientId: oid('patient', 6), recipient: '9810000006', channel: 'sms', type: 'general', subject: undefined, message: 'Our pharmacy now stocks your thyroid medication.', status: 'failed', isRead: false }
 ].map((n, i) => ({ _id: oid('notice', i + 1), ...n, sentAt: n.status === 'sent' ? day(-1) : undefined }));
 
+// Follow-up visits make a patient's longitudinal record useful from the first run.
+const followUps = [
+  { n: 5, p: 1, d: 1, appt: 12, offset: -5, time: '09:00', end: '09:30', diagnosis: 'Hypertension follow-up', symptoms: ['Occasional headache'], vitals: { bloodPressure: '132/84', pulse: '74 bpm', weight: '81kg' }, medicine: 'Amlodipine 5mg', notes: 'Home readings reviewed. Symptoms have improved since the previous visit.' },
+  { n: 6, p: 3, d: 2, appt: 13, offset: -3, time: '11:00', end: '11:30', diagnosis: 'Diabetes follow-up', symptoms: ['Fatigue improving'], vitals: { bloodPressure: '128/82', pulse: '78 bpm', weight: '86kg' }, medicine: 'Metformin 500mg', notes: 'Reviewed the glucose diary and discussed the follow-up laboratory results.' },
+  { n: 8, p: 6, d: 2, appt: 14, offset: -2, time: '12:00', end: '12:30', diagnosis: 'Thyroid review', symptoms: ['Tiredness'], vitals: { bloodPressure: '118/78', pulse: '72 bpm', weight: '64kg' }, medicine: 'Recorded maintenance medication', notes: 'Thyroid profile reviewed. Follow-up appointment requested.' }
+];
+for (const visit of followUps) {
+  appointments.push({ _id: oid('appt', visit.appt), patientId: oid('patient', visit.p), patientName: patientName(visit.p), doctorId: oid('doctor', visit.d), doctorName: doctorName(visit.d), date: day(visit.offset), startTime: visit.time, endTime: visit.end, reason: visit.diagnosis, status: 'completed', bookedBy: 'demo-seed' });
+  records.push({ _id: oid('record', visit.n), patientId: oid('patient', visit.p), patientName: patientName(visit.p), doctorId: oid('doctor', visit.d), doctorName: doctorName(visit.d), appointmentId: oid('appt', visit.appt), visitDate: day(visit.offset), vitals: visit.vitals, symptoms: visit.symptoms, diagnosis: visit.diagnosis, prescriptions: [{ medicine: visit.medicine, notes: 'Follow-up medication reviewed' }], labOrders: [], notes: visit.notes, followUpDate: day(14) });
+}
+records.push({ _id: oid('record', 7), patientId: oid('patient', 1), patientName: patientName(1), doctorId: oid('doctor', 1), doctorName: doctorName(1), visitDate: day(-30), vitals: { bloodPressure: '148/94', pulse: '84 bpm', weight: '83kg' }, symptoms: ['Headache'], diagnosis: 'Initial blood pressure assessment', prescriptions: [], labOrders: [{ testName: 'Lipid Profile', status: 'ordered' }], notes: 'Initial consultation and family history documented.' });
+labOrders.push(
+  { _id: oid('order', 5), patientId: oid('patient', 1), patientName: patientName(1), doctorId: oid('doctor', 1), doctorName: doctorName(1), recordId: oid('record', 5), testId: oid('test', 1), testName: 'Complete Blood Count', status: 'completed', sampleCollectedAt: day(-5), resultDate: day(-4), result: 'Report available; values within the laboratory reference ranges.', resultNotes: 'Reviewed during follow-up.' },
+  { _id: oid('order', 6), patientId: oid('patient', 6), patientName: patientName(6), doctorId: oid('doctor', 2), doctorName: doctorName(2), recordId: oid('record', 8), testId: oid('test', 5), testName: 'Thyroid Profile (T3, T4, TSH)', status: 'completed', sampleCollectedAt: day(-2), resultDate: day(-1), result: 'TSH 3.2 mIU/L', resultNotes: 'Result forwarded to the treating team.' }
+);
+invoices.push(
+  makeInvoice(6, 1, 5, [line('Follow-up consultation', 'consultation', 600), line('Complete Blood Count', 'lab', 350)], { paid: 400, method: 'upi' }),
+  makeInvoice(7, 6, 8, [line('General consultation', 'consultation', 600), line('Thyroid Profile', 'lab', 700)])
+);
+drugs.push({ _id: oid('drug', 11), name: 'Vitamin D3 capsules', brand: 'Calcirol', category: 'supplement', stock: 20, reorderLevel: 20, price: 25, expiryDate: day(365) });
+
 // ---------- seeding ----------
 const collections = [
   ['patients', Patient, patients],

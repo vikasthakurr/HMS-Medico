@@ -85,10 +85,7 @@ test("request bodies are parsed and validated before reaching a module", async (
   assert.equal(denied.status, 403);
 });
 
-const source = await readFile(
-  new URL("../public/app.js", import.meta.url),
-  "utf8",
-);
+const source = (await readFile(new URL("../public/workspace.js", import.meta.url), "utf8")) + "\n" + (await readFile(new URL("../public/app.js", import.meta.url), "utf8"));
 function frontend() {
   const root = { innerHTML: "" };
   const node = () => ({
@@ -389,4 +386,69 @@ test("all ten data views render backend records, filters, and their available ac
     assert.match(nodes["#list-body"].innerHTML, /data-action="view"/, view);
     assert.match(nodes["#content"].innerHTML, /data-action="create"/, view);
   }
+});
+
+test("chart and selector assets load before the application", async () => {
+  const page = await (await fetch(origin + "/")).text();
+  assert.ok(page.indexOf('src="/workspace.js"') < page.indexOf('src="/app.js"'));
+  assert.equal((await fetch(origin + "/workspace.js")).status, 200);
+});
+
+test("record selection displays a name while serializing the linked record ID", () => {
+  const { evaluate } = frontend();
+  evaluate(`state.refs.patients = [{_id:'507f1f77bcf86cd799439011',firstName:'Alice',lastName:'Demo',phone:'1234567890'}];`);
+  const html = evaluate(`recordPicker(patientRef, '507f1f77bcf86cd799439011', 'test-')`);
+  assert.match(html, /type="hidden" name="patientId" value="507f1f77bcf86cd799439011"/);
+  assert.match(html, /value="Alice Demo · 1234567890"/);
+  const payload = evaluate(`serialize([patientRef], {querySelector:()=>({value:'507f1f77bcf86cd799439011'})})`);
+  assert.equal(payload.patientId, "507f1f77bcf86cd799439011");
+  assert.equal(payload.patientName, "Alice Demo");
+});
+
+test("linked patient routes preserve supported filters and reject unrelated query keys", () => {
+  const { evaluate } = frontend();
+  evaluate(`api = async () => ({data:{invoices:[]},total:0}); state.session={user:{role:'admin'}}; location.hash='#billing?patientId=507f1f77bcf86cd799439011&unknown=ignored'; route();`);
+  assert.equal(evaluate("state.view"), "billing");
+  assert.equal(evaluate("state.filters.patientId"), "507f1f77bcf86cd799439011");
+  assert.equal(evaluate("state.filters.unknown"), undefined);
+});
+
+test("patient chart sections escape clinical text and render linked records", () => {
+  const { evaluate } = frontend();
+  const history = evaluate(`patientTabContent('history', [{diagnosis:'<img src=x onerror=alert(1)>',visitDate:'2026-12-01',prescriptions:[{medicine:'Sample medication',dosage:'Recorded dosage'}],vitals:{pulse:'72 bpm'},labOrders:[]}])`);
+  assert.doesNotMatch(history, /<img /);
+  assert.match(history, /&lt;img/);
+  assert.match(history, /Sample medication/);
+  assert.match(history, /72 bpm/);
+  const summary = evaluate(`patientSummary({dateOfBirth:'2000-01-01',allergies:['<script>unsafe</script>'],chronicConditions:['Example condition']})`);
+  assert.doesNotMatch(summary, /<script>/);
+  assert.match(summary, /Example condition/);
+  assert.match(evaluate(`patientTabContent('lab',[])`), /No lab orders yet/);
+});
+
+test("demo records retain unique IDs and resolve their patient and visit links", async () => {
+  const models = {};
+  const originals = [];
+  const files = {
+    patients: ['patients', 'Patient'], doctors: ['doctors', 'Doctor'], appointments: ['appointments', 'Appointment'],
+    records: ['emr', 'MedicalRecord'], tests: ['lab', 'LabTest'], orders: ['lab', 'LabOrder'],
+    drugs: ['pharmacy', 'Drug'], dispenses: ['pharmacy', 'Dispense'], invoices: ['billing', 'Invoice'], notices: ['notifications', 'Notification'],
+  };
+  try {
+    for (const [key, [module, name]] of Object.entries(files)) {
+      const Model = (await import(`../src/modules/${module}/models/${name}.js`)).default;
+      originals.push([Model, Model.bulkWrite]);
+      Model.bulkWrite = async operations => { models[key] = operations.map(operation => operation.updateOne.update.$setOnInsert); return {upsertedCount: operations.length}; };
+    }
+    const { seedDemoData } = await import('../src/seed/demoData.js');
+    await seedDemoData();
+    for (const rows of Object.values(models)) assert.equal(new Set(rows.map(row=>row._id)).size, rows.length);
+    const patientIds = new Set(models.patients.map(row => row._id));
+    const appointmentIds = new Set(models.appointments.map(row => row._id));
+    const recordIds = new Set(models.records.map(row => row._id));
+    for (const row of [...models.appointments,...models.records,...models.orders,...models.dispenses,...models.invoices]) assert.ok(patientIds.has(row.patientId));
+    for (const row of models.records) if (row.appointmentId) assert.ok(appointmentIds.has(row.appointmentId));
+    for (const row of [...models.orders,...models.dispenses,...models.invoices]) if (row.recordId) assert.ok(recordIds.has(row.recordId));
+    assert.equal(models.records.filter(row=>row.patientId === models.patients[0]._id).length, 3);
+  } finally { for (const [Model, original] of originals) Model.bulkWrite = original; }
 });
