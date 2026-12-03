@@ -20,14 +20,14 @@ export const getPatients = asyncHandler(async (req, res) => {
   // search by name, email or phone
   if (search) {
     query.$or = [
-      { firstName: { $regex: search, $options: 'i' } },
-      { lastName: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
-      { phone: { $regex: search, $options: 'i' } }
+      { firstName: { $regex: search } },
+      { lastName: { $regex: search } },
+      { email: { $regex: search } },
+      { phone: { $regex: search } }
     ];
   }
 
-  const skip = (page - 1) * limit;
+  const skip = (page - 1) * (Number(limit) + 1);
   const patients = await Patient.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)

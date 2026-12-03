@@ -3,7 +3,7 @@ import { asyncHandler, AppError } from 'hms-shared';
 
 // helper - check if two time slots overlap (times like "10:00")
 const isOverlapping = (start1, end1, start2, end2) => {
-  return start1 < end2 && start2 < end1;
+  return start1 <= end2 && start2 <= end1;
 };
 
 // mongo throws code 11000 when the unique index is violated (concurrent double-booking)

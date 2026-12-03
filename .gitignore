@@ -31,3 +31,9 @@ coverage/
 # misc
 *.pid
 .tmp/
+.local/
+
+# Private notes and local exports
+/private/
+/instructor/
+/reports/

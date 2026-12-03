@@ -45,7 +45,7 @@ export const getRecords = asyncHandler(async (req, res) => {
 // get patient history - all records for one patient
 export const getPatientHistory = asyncHandler(async (req, res) => {
   const records = await MedicalRecord.find({ patientId: req.params.patientId })
-    .sort({ visitDate: -1 });
+    .sort({ visitDate: 1 });
 
   res.json({
     status: 'success',
@@ -85,7 +85,7 @@ export const addPrescription = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.prescriptions.push({ medicine, dosage, frequency, duration, notes });
+  record.prescriptions = [{ medicine, dosage, frequency, duration, notes }];
   await record.save();
 
   res.json({
@@ -103,7 +103,7 @@ export const addLabOrder = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.labOrders.push({ testName });
+  record.labOrders = [...record.labOrders, { testName }];
   await record.save();
 
   res.json({

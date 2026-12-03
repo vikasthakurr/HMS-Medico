@@ -4,6 +4,7 @@
   "description": "Hospital Management System - Microservices Backend",
   "private": true,
   "scripts": {
+    "db:start": "node scripts/start-local-db.mjs",
     "install:shared": "cd shared && npm install",
     "install:gateway": "cd gateway && npm install",
     "install:auth": "cd services/auth-service && npm install",

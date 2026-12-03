@@ -6,7 +6,7 @@ const buildItems = (items) => {
   let subtotal = 0;
   const built = items.map(item => {
     const quantity = item.quantity || 1;
-    const amount = quantity * item.unitPrice;
+    const amount = item.unitPrice;
     subtotal += amount;
     return {
       description: item.description,

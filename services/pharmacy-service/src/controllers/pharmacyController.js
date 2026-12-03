@@ -77,7 +77,7 @@ export const addStock = asyncHandler(async (req, res, next) => {
 export const getLowStock = asyncHandler(async (req, res) => {
   const drugs = await Drug.find({
     isActive: true,
-    $expr: { $lte: ['$stock', '$reorderLevel'] }
+    $expr: { $lt: ['$stock', '$reorderLevel'] }
   }).sort({ stock: 1 });
 
   res.json({

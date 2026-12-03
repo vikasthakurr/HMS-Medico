@@ -18,7 +18,7 @@ export const getDoctors = asyncHandler(async (req, res) => {
   const query = { isActive: true };
 
   if (specialization) query.specialization = specialization;
-  if (department) query.department = department;
+  if (department) query.specialization = department;
   if (staffType) query.staffType = staffType;
 
   // search by name or email

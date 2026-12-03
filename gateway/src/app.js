@@ -5,12 +5,25 @@ import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import jwt from 'jsonwebtoken';
+import { fileURLToPath } from 'node:url';
 
 const app = express();
+const labMode = process.env.LAB_MODE === 'true';
+const labUser = {
+  _id: '000000000000000000000001',
+  firstName: 'Student',
+  lastName: 'Workspace',
+  email: 'student@example.invalid',
+  role: 'admin'
+};
 
 app.use(helmet());
 app.use(cors());
 app.use(morgan('dev'));
+
+// Serve the browser app from the gateway, independent of the working directory.
+// Static assets do not consume the API rate limit; /api remains protected below.
+app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
 
 // rate limiting
 const limiter = rateLimit({
@@ -48,8 +61,22 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'api-gateway' });
 });
 
+// Explicit training mode: no account or auth database is needed to enter the lab.
+app.get('/api/workspace', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: 'success', data: { labMode, ...(labMode && { user: labUser }) } });
+});
+
 // auth middleware - checks token before proxying
 app.use('/api', (req, res, next) => {
+  if (labMode) {
+    if (!process.env.JWT_SECRET) {
+      return res.status(503).json({ status: 'error', message: 'Lab access requires JWT_SECRET to match the services.' });
+    }
+    // Downstream services retain their existing JWT and role middleware.
+    // The gateway supplies the shared lab identity for every API request.
+    req.headers.authorization = `Bearer ${jwt.sign({ id: labUser._id, email: labUser.email, role: labUser.role }, process.env.JWT_SECRET, { expiresIn: '5m' })}`;
+  }
   // skip auth for public routes
   const isPublic = publicRoutes.some(route => req.originalUrl.startsWith(route));
   if (isPublic) return next();
@@ -77,6 +104,23 @@ app.use('/api', (req, res, next) => {
   } catch (err) {
     return res.status(401).json({ status: 'error', message: 'Invalid token' });
   }
+});
+
+// Aggregate the implemented services; admin/analytics is not implemented yet.
+app.get('/api/services', async (req, res) => {
+  const labels = { auth: 'Authentication', patient: 'Patients', doctor: 'Care team', appointment: 'Appointments', emr: 'Medical records', lab: 'Laboratory', pharmacy: 'Pharmacy', billing: 'Billing', notification: 'Notifications' };
+  const statuses = await Promise.all(Object.entries(labels).map(async ([id, name]) => {
+    const started = Date.now();
+    try {
+      const response = await fetch(new URL('/health', services[id]), { signal: AbortSignal.timeout(3000) });
+      const body = await response.json();
+      return { id, name, status: response.ok && body.status === 'ok' ? 'online' : 'offline', latencyMs: Date.now() - started };
+    } catch {
+      return { id, name, status: 'offline', latencyMs: Date.now() - started };
+    }
+  }));
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: 'success', data: { services: statuses, checkedAt: new Date().toISOString() } });
 });
 
 // proxy helper
