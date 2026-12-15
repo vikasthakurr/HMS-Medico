@@ -20,7 +20,13 @@ import billingRoutes from "./modules/billing/routes/billingRoutes.js";
 import notificationRoutes from "./modules/notifications/routes/notificationRoutes.js";
 
 const app = express();
-const labMode = process.env.LAB_MODE === "true";
+// Lab mode mints an administrator token for every /api request. It is a
+// training feature and must never be reachable on a production deployment.
+const labRequested = process.env.LAB_MODE === "true";
+const labMode = labRequested && process.env.NODE_ENV !== "production";
+if (labRequested && !labMode) {
+  console.warn("LAB_MODE is set but ignored because NODE_ENV=production. Set LAB_MODE=false in production.");
+}
 const labUser = {
   _id: "000000000000000000000001",
   firstName: "Student",
