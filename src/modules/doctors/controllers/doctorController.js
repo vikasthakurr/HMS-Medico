@@ -1,5 +1,12 @@
 import Doctor from '../models/Doctor.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { escapeRegex, parsePagination, pickFields } from '../../../common/utils/query.js';
+
+const updatableFields = [
+  'firstName', 'lastName', 'email', 'phone', 'staffType', 'specialization',
+  'department', 'qualifications', 'experienceYears', 'licenseNumber',
+  'consultationFee', 'isActive'
+];
 
 // create a new doctor/staff
 export const createDoctor = asyncHandler(async (req, res, next) => {
@@ -13,28 +20,29 @@ export const createDoctor = asyncHandler(async (req, res, next) => {
 
 // get all doctors (with optional search + filters + pagination)
 export const getDoctors = asyncHandler(async (req, res) => {
-  const { search, specialization, department, staffType, page = 1, limit = 10 } = req.query;
+  const { search, specialization, department, staffType } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = { isActive: true };
 
   if (specialization) query.specialization = specialization;
-  if (department) query.specialization = department;
+  if (department) query.department = department;
   if (staffType) query.staffType = staffType;
 
   // search by name or email
   if (search) {
+    const term = new RegExp(escapeRegex(search), 'i');
     query.$or = [
-      { firstName: { $regex: search, $options: 'i' } },
-      { lastName: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } }
+      { firstName: term },
+      { lastName: term },
+      { email: term }
     ];
   }
 
-  const skip = (page - 1) * limit;
   const doctors = await Doctor.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Doctor.countDocuments(query);
 
@@ -42,7 +50,7 @@ export const getDoctors = asyncHandler(async (req, res) => {
     status: 'success',
     results: doctors.length,
     total,
-    page: Number(page),
+    page,
     data: { doctors }
   });
 });
@@ -57,7 +65,7 @@ export const getDoctor = asyncHandler(async (req, res, next) => {
 
 // update doctor
 export const updateDoctor = asyncHandler(async (req, res, next) => {
-  const doctor = await Doctor.findByIdAndUpdate(req.params.id, req.body, {
+  const doctor = await Doctor.findByIdAndUpdate(req.params.id, pickFields(req.body, updatableFields), {
     new: true,
     runValidators: true
   });
