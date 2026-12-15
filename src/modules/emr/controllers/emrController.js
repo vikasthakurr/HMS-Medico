@@ -1,5 +1,12 @@
 import MedicalRecord from '../models/MedicalRecord.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination, pickFields } from '../../../common/utils/query.js';
+import { patientScope } from '../../../common/middleware/ownership.js';
+
+// fields a doctor may change on a visit record
+const updatableFields = [
+  'visitDate', 'vitals', 'symptoms', 'diagnosis', 'notes', 'followUpDate'
+];
 
 // create a new medical record (a visit)
 export const createRecord = asyncHandler(async (req, res, next) => {
@@ -19,17 +26,24 @@ export const createRecord = asyncHandler(async (req, res, next) => {
 
 // get records (filter by patient or doctor)
 export const getRecords = asyncHandler(async (req, res) => {
-  const { patientId, doctorId, page = 1, limit = 10 } = req.query;
+  const { patientId, doctorId } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+
+  // a patient account only sees the visits of its own record
+  const scope = await patientScope(req.user);
+  if (scope) {
+    query.patientId = { $in: scope };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (doctorId) query.doctorId = doctorId;
 
-  const skip = (page - 1) * limit;
   const records = await MedicalRecord.find(query)
     .sort({ visitDate: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await MedicalRecord.countDocuments(query);
 
@@ -37,13 +51,18 @@ export const getRecords = asyncHandler(async (req, res) => {
     status: 'success',
     results: records.length,
     total,
-    page: Number(page),
+    page,
     data: { records }
   });
 });
 
 // get patient history - all records for one patient
-export const getPatientHistory = asyncHandler(async (req, res) => {
+export const getPatientHistory = asyncHandler(async (req, res, next) => {
+  const scope = await patientScope(req.user);
+  if (scope && !scope.includes(String(req.params.patientId))) {
+    return next(new AppError('Not authorized to read this patient history', 403));
+  }
+
   const records = await MedicalRecord.find({ patientId: req.params.patientId })
     .sort({ visitDate: 1 });
 
@@ -59,12 +78,17 @@ export const getRecord = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
+  const scope = await patientScope(req.user);
+  if (scope && !scope.includes(String(record.patientId))) {
+    return next(new AppError('Record not found', 404));
+  }
+
   res.json({ status: 'success', data: { record } });
 });
 
 // update record (diagnosis, notes, vitals etc)
 export const updateRecord = asyncHandler(async (req, res, next) => {
-  const record = await MedicalRecord.findByIdAndUpdate(req.params.id, req.body, {
+  const record = await MedicalRecord.findByIdAndUpdate(req.params.id, pickFields(req.body, updatableFields), {
     new: true,
     runValidators: true
   });
@@ -85,7 +109,8 @@ export const addPrescription = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.prescriptions = [{ medicine, dosage, frequency, duration, notes }];
+  // append: replacing the array would erase every earlier prescription
+  record.prescriptions.push({ medicine, dosage, frequency, duration, notes });
   await record.save();
 
   res.json({
@@ -103,7 +128,7 @@ export const addLabOrder = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.labOrders = [...record.labOrders, { testName }];
+  record.labOrders.push({ testName });
   await record.save();
 
   res.json({
