@@ -1,6 +1,11 @@
 import Drug from '../models/Drug.js';
 import Dispense from '../models/Dispense.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { escapeRegex, parsePagination, pickFields } from '../../../common/utils/query.js';
+import { patientScope } from '../../../common/middleware/ownership.js';
+
+// stock only moves through add-stock so the level stays auditable
+const drugFields = ['name', 'brand', 'category', 'price', 'reorderLevel', 'expiryDate', 'isActive'];
 
 /* ---------- Drug Inventory ---------- */
 
@@ -23,7 +28,7 @@ export const getDrugs = asyncHandler(async (req, res) => {
 
   const query = { isActive: true };
   if (category) query.category = category;
-  if (search) query.name = { $regex: search, $options: 'i' };
+  if (search) query.name = new RegExp(escapeRegex(search), 'i');
 
   const drugs = await Drug.find(query).sort({ name: 1 });
 
@@ -44,7 +49,7 @@ export const getDrug = asyncHandler(async (req, res, next) => {
 
 // update a drug (details or restock)
 export const updateDrug = asyncHandler(async (req, res, next) => {
-  const drug = await Drug.findByIdAndUpdate(req.params.id, req.body, {
+  const drug = await Drug.findByIdAndUpdate(req.params.id, pickFields(req.body, drugFields), {
     new: true,
     runValidators: true
   });
@@ -147,16 +152,23 @@ export const dispenseDrugs = asyncHandler(async (req, res, next) => {
 
 // list dispense records (filter by patient)
 export const getDispenses = asyncHandler(async (req, res) => {
-  const { patientId, page = 1, limit = 10 } = req.query;
+  const { patientId } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
-  if (patientId) query.patientId = patientId;
 
-  const skip = (page - 1) * limit;
+  // a patient account only sees its own dispensing history
+  const scope = await patientScope(req.user);
+  if (scope) {
+    query.patientId = { $in: scope };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
+
   const dispenses = await Dispense.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Dispense.countDocuments(query);
 
@@ -164,7 +176,7 @@ export const getDispenses = asyncHandler(async (req, res) => {
     status: 'success',
     results: dispenses.length,
     total,
-    page: Number(page),
+    page,
     data: { dispenses }
   });
 });

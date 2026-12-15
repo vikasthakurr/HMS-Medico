@@ -1,18 +1,23 @@
 import Invoice from '../models/Invoice.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination, round2 } from '../../../common/utils/query.js';
+import { patientScope } from '../../../common/middleware/ownership.js';
 
 // helper - work out amount for each line + subtotal
 const buildItems = (items) => {
   let subtotal = 0;
   const built = items.map(item => {
     const quantity = item.quantity || 1;
-    const amount = item.unitPrice;
-    subtotal += amount;
+    const unitPrice = round2(item.unitPrice);
+    // the line amount is quantity * unitPrice; charging unitPrice alone would
+    // under-bill every line with more than one unit
+    const amount = round2(quantity * unitPrice);
+    subtotal = round2(subtotal + amount);
     return {
       description: item.description,
       category: item.category,
       quantity,
-      unitPrice: item.unitPrice,
+      unitPrice,
       amount
     };
   });
@@ -21,8 +26,8 @@ const buildItems = (items) => {
 
 // helper - recalc paid/balance/status from payments
 const recalcInvoice = (invoice) => {
-  invoice.amountPaid = invoice.payments.reduce((sum, p) => sum + p.amount, 0);
-  invoice.balance = invoice.totalAmount - invoice.amountPaid;
+  invoice.amountPaid = round2(invoice.payments.reduce((sum, p) => sum + p.amount, 0));
+  invoice.balance = round2(invoice.totalAmount - invoice.amountPaid);
 
   if (invoice.status === 'cancelled') return;
 
@@ -44,7 +49,18 @@ export const createInvoice = asyncHandler(async (req, res, next) => {
   }
 
   const { built, subtotal } = buildItems(items);
-  const totalAmount = subtotal + tax - discount;
+  const taxAmount = round2(tax);
+  const discountAmount = round2(discount);
+
+  // a discount can reduce the bill but never turn it into a credit
+  if (discountAmount > subtotal) {
+    return next(new AppError('Discount cannot be larger than the subtotal', 400));
+  }
+
+  const totalAmount = round2(subtotal + taxAmount - discountAmount);
+  if (totalAmount < 0) {
+    return next(new AppError('Invoice total cannot be negative', 400));
+  }
 
   const invoice = await Invoice.create({
     patientId,
@@ -52,8 +68,8 @@ export const createInvoice = asyncHandler(async (req, res, next) => {
     recordId,
     items: built,
     subtotal,
-    tax,
-    discount,
+    tax: taxAmount,
+    discount: discountAmount,
     totalAmount,
     balance: totalAmount,
     status: 'unpaid',
@@ -69,17 +85,24 @@ export const createInvoice = asyncHandler(async (req, res, next) => {
 
 // list invoices (filter by patient or status)
 export const getInvoices = asyncHandler(async (req, res) => {
-  const { patientId, status, page = 1, limit = 10 } = req.query;
+  const { patientId, status } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+
+  // a patient account only sees invoices raised for its own record
+  const scope = await patientScope(req.user);
+  if (scope) {
+    query.patientId = { $in: scope };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (status) query.status = status;
 
-  const skip = (page - 1) * limit;
   const invoices = await Invoice.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Invoice.countDocuments(query);
 
@@ -87,7 +110,7 @@ export const getInvoices = asyncHandler(async (req, res) => {
     status: 'success',
     results: invoices.length,
     total,
-    page: Number(page),
+    page,
     data: { invoices }
   });
 });
@@ -97,14 +120,20 @@ export const getInvoice = asyncHandler(async (req, res, next) => {
   const invoice = await Invoice.findById(req.params.id);
   if (!invoice) return next(new AppError('Invoice not found', 404));
 
+  const scope = await patientScope(req.user);
+  if (scope && !scope.includes(String(invoice.patientId))) {
+    return next(new AppError('Invoice not found', 404));
+  }
+
   res.json({ status: 'success', data: { invoice } });
 });
 
 // record a payment against an invoice
 export const recordPayment = asyncHandler(async (req, res, next) => {
   const { amount, method, reference } = req.body;
+  const paymentAmount = round2(amount);
 
-  if (!amount || amount <= 0) {
+  if (!paymentAmount || paymentAmount <= 0) {
     return next(new AppError('A positive payment amount is required', 400));
   }
 
@@ -120,11 +149,11 @@ export const recordPayment = asyncHandler(async (req, res, next) => {
   }
 
   // dont allow overpaying
-  if (amount > invoice.balance) {
+  if (paymentAmount > round2(invoice.balance)) {
     return next(new AppError(`Payment exceeds balance. Balance due: ${invoice.balance}`, 400));
   }
 
-  invoice.payments.push({ amount, method, reference });
+  invoice.payments.push({ amount: paymentAmount, method, reference });
   recalcInvoice(invoice);
   await invoice.save();
 
@@ -144,7 +173,14 @@ export const cancelInvoice = asyncHandler(async (req, res, next) => {
     return next(new AppError('Cannot cancel a fully paid invoice', 400));
   }
 
+  // money already collected has to be refunded or adjusted first, otherwise
+  // cancelling the invoice would quietly keep the patient's payment
+  if (invoice.amountPaid > 0) {
+    return next(new AppError('This invoice has payments recorded. Refund or adjust them before cancelling.', 400));
+  }
+
   invoice.status = 'cancelled';
+  invoice.balance = 0;
   await invoice.save();
 
   res.json({ status: 'success', message: 'Invoice cancelled' });
