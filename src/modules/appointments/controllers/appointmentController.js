@@ -1,5 +1,15 @@
 import Appointment from '../models/Appointment.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination } from '../../../common/utils/query.js';
+import { patientScope } from '../../../common/middleware/ownership.js';
+
+// a patient may only touch appointments booked for its own record
+const assertOwnAppointment = async (req, appointment) => {
+  const scope = await patientScope(req.user);
+  if (scope && !scope.includes(String(appointment.patientId))) {
+    throw new AppError('Appointment not found', 404);
+  }
+};
 
 // helper - check if two time slots overlap (times like "10:00")
 const isOverlapping = (start1, end1, start2, end2) => {
@@ -69,10 +79,18 @@ export const bookAppointment = asyncHandler(async (req, res, next) => {
 
 // get appointments (filter by patient, doctor, status, date)
 export const getAppointments = asyncHandler(async (req, res) => {
-  const { patientId, doctorId, status, date, page = 1, limit = 10 } = req.query;
+  const { patientId, doctorId, status, date } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+
+  // a patient account only sees its own appointments
+  const scope = await patientScope(req.user);
+  if (scope) {
+    query.patientId = { $in: scope };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (doctorId) query.doctorId = doctorId;
   if (status) query.status = status;
 
@@ -84,11 +102,10 @@ export const getAppointments = asyncHandler(async (req, res) => {
     query.date = { $gte: dayStart, $lte: dayEnd };
   }
 
-  const skip = (page - 1) * limit;
   const appointments = await Appointment.find(query)
     .sort({ date: 1, startTime: 1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Appointment.countDocuments(query);
 
@@ -96,7 +113,7 @@ export const getAppointments = asyncHandler(async (req, res) => {
     status: 'success',
     results: appointments.length,
     total,
-    page: Number(page),
+    page,
     data: { appointments }
   });
 });
@@ -105,6 +122,8 @@ export const getAppointments = asyncHandler(async (req, res) => {
 export const getAppointment = asyncHandler(async (req, res, next) => {
   const appointment = await Appointment.findById(req.params.id);
   if (!appointment) return next(new AppError('Appointment not found', 404));
+
+  await assertOwnAppointment(req, appointment);
 
   res.json({ status: 'success', data: { appointment } });
 });
@@ -118,6 +137,8 @@ export const rescheduleAppointment = asyncHandler(async (req, res, next) => {
 
   const appointment = await Appointment.findById(req.params.id);
   if (!appointment) return next(new AppError('Appointment not found', 404));
+
+  await assertOwnAppointment(req, appointment);
 
   if (appointment.status !== 'scheduled') {
     return next(new AppError('Only scheduled appointments can be rescheduled', 400));
@@ -169,6 +190,8 @@ export const rescheduleAppointment = asyncHandler(async (req, res, next) => {
 export const cancelAppointment = asyncHandler(async (req, res, next) => {
   const appointment = await Appointment.findById(req.params.id);
   if (!appointment) return next(new AppError('Appointment not found', 404));
+
+  await assertOwnAppointment(req, appointment);
 
   if (appointment.status === 'cancelled') {
     return next(new AppError('Appointment is already cancelled', 400));
