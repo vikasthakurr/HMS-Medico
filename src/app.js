@@ -9,6 +9,7 @@ import AppError from "./common/utils/appError.js";
 import { fileURLToPath } from "node:url";
 import { errorHandler, verifyToken } from "./common/index.js";
 import { connectDb, dbReady } from "./config/db.js";
+import { isLabModeEnabled } from "./config/security.js";
 import authRoutes from "./modules/auth/routes/authRoutes.js";
 import patientRoutes from "./modules/patients/routes/patientRoutes.js";
 import doctorRoutes from "./modules/doctors/routes/doctorRoutes.js";
@@ -20,7 +21,7 @@ import billingRoutes from "./modules/billing/routes/billingRoutes.js";
 import notificationRoutes from "./modules/notifications/routes/notificationRoutes.js";
 
 const app = express();
-const labMode = process.env.LAB_MODE === "true";
+const labMode = isLabModeEnabled(process.env);
 const labUser = {
   _id: "000000000000000000000001",
   firstName: "Student",

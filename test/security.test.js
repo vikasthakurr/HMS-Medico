@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import jwt from 'jsonwebtoken';
 import User from '../src/modules/auth/models/User.js';
 import { forgotPassword, register } from '../src/modules/auth/controllers/authController.js';
+import { isLabModeEnabled } from '../src/config/security.js';
 import { callHandler } from './helpers.js';
 
 const secret = 'security-test-jwt-secret-0123456789abcdef';
@@ -77,5 +80,64 @@ test('forgot-password returns the same generic response for known and unknown em
     assert.ok(savedUser.passwordResetExpires instanceof Date);
   } finally {
     User.findOne = originalFindOne;
+  }
+});
+
+test('lab mode defaults off and is blocked in production unless explicitly allowed', async () => {
+  assert.equal(isLabModeEnabled({}), false);
+  assert.equal(isLabModeEnabled({ LAB_MODE: 'true' }), true);
+  assert.equal(
+    isLabModeEnabled({ LAB_MODE: 'true', NODE_ENV: 'production' }),
+    false,
+  );
+  assert.equal(
+    isLabModeEnabled({
+      LAB_MODE: 'true',
+      NODE_ENV: 'production',
+      ALLOW_LAB_MODE: 'true',
+    }),
+    true,
+  );
+  assert.equal(isLabModeEnabled({ LAB_MODE: 'true', VERCEL: '1' }), false);
+
+  const example = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
+  assert.match(example, /^LAB_MODE=false$/m);
+
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    LAB_MODE: process.env.LAB_MODE,
+    ALLOW_LAB_MODE: process.env.ALLOW_LAB_MODE,
+    VERCEL: process.env.VERCEL,
+  };
+  const restore = () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  const listen = (server) =>
+    new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+  let server;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.LAB_MODE = 'true';
+    delete process.env.ALLOW_LAB_MODE;
+    delete process.env.VERCEL;
+    const { default: blockedApp } = await import('../src/app.js?lab-mode-blocked-test');
+    server = createServer(blockedApp);
+    const blockedOrigin = `http://127.0.0.1:${await listen(server)}`;
+    const blocked = await fetch(`${blockedOrigin}/api/workspace`);
+    assert.equal((await blocked.json()).data.labMode, false);
+    await new Promise((resolve) => server.close(resolve));
+
+    process.env.ALLOW_LAB_MODE = 'true';
+    const { default: allowedApp } = await import('../src/app.js?lab-mode-allowed-test');
+    server = createServer(allowedApp);
+    const allowedOrigin = `http://127.0.0.1:${await listen(server)}`;
+    const allowed = await fetch(`${allowedOrigin}/api/workspace`);
+    assert.equal((await allowed.json()).data.labMode, true);
+  } finally {
+    if (server?.listening) await new Promise((resolve) => server.close(resolve));
+    restore();
   }
 });
