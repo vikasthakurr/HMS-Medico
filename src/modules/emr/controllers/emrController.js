@@ -1,5 +1,13 @@
 import MedicalRecord from '../models/MedicalRecord.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination } from '../../../common/utils/query.js';
+import {
+  CLINICAL_ROLES,
+  getOwnedPatientIds,
+  hasRole,
+  isPatient,
+  ownsPatient,
+} from '../../../common/utils/ownership.js';
 
 // create a new medical record (a visit)
 export const createRecord = asyncHandler(async (req, res, next) => {
@@ -18,18 +26,30 @@ export const createRecord = asyncHandler(async (req, res, next) => {
 });
 
 // get records (filter by patient or doctor)
-export const getRecords = asyncHandler(async (req, res) => {
-  const { patientId, doctorId, page = 1, limit = 10 } = req.query;
+export const getRecords = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, CLINICAL_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
+  const { patientId, doctorId } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (patientId && !ownsPatient(ownedIds, patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+    query.patientId = { $in: ownedIds };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (doctorId) query.doctorId = doctorId;
 
-  const skip = (page - 1) * limit;
   const records = await MedicalRecord.find(query)
     .sort({ visitDate: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await MedicalRecord.countDocuments(query);
 
@@ -37,13 +57,24 @@ export const getRecords = asyncHandler(async (req, res) => {
     status: 'success',
     results: records.length,
     total,
-    page: Number(page),
+    page,
     data: { records }
   });
 });
 
 // get patient history - all records for one patient
-export const getPatientHistory = asyncHandler(async (req, res) => {
+export const getPatientHistory = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, CLINICAL_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (!ownsPatient(ownedIds, req.params.patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+  }
+
   const records = await MedicalRecord.find({ patientId: req.params.patientId })
     .sort({ visitDate: 1 });
 
@@ -56,8 +87,19 @@ export const getPatientHistory = asyncHandler(async (req, res) => {
 
 // get single record
 export const getRecord = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, CLINICAL_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
+
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (!ownsPatient(ownedIds, record.patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+  }
 
   res.json({ status: 'success', data: { record } });
 });
@@ -85,7 +127,7 @@ export const addPrescription = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.prescriptions = [{ medicine, dosage, frequency, duration, notes }];
+  record.prescriptions.push({ medicine, dosage, frequency, duration, notes });
   await record.save();
 
   res.json({

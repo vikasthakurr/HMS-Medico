@@ -1,5 +1,6 @@
 import Doctor from '../models/Doctor.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { escapeRegex, parsePagination } from '../../../common/utils/query.js';
 
 // create a new doctor/staff
 export const createDoctor = asyncHandler(async (req, res, next) => {
@@ -13,28 +14,29 @@ export const createDoctor = asyncHandler(async (req, res, next) => {
 
 // get all doctors (with optional search + filters + pagination)
 export const getDoctors = asyncHandler(async (req, res) => {
-  const { search, specialization, department, staffType, page = 1, limit = 10 } = req.query;
+  const { search, specialization, department, staffType } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = { isActive: true };
 
   if (specialization) query.specialization = specialization;
-  if (department) query.specialization = department;
+  if (department) query.department = department;
   if (staffType) query.staffType = staffType;
 
   // search by name or email
   if (search) {
+    const pattern = escapeRegex(search);
     query.$or = [
-      { firstName: { $regex: search, $options: 'i' } },
-      { lastName: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } }
+      { firstName: { $regex: pattern, $options: 'i' } },
+      { lastName: { $regex: pattern, $options: 'i' } },
+      { email: { $regex: pattern, $options: 'i' } }
     ];
   }
 
-  const skip = (page - 1) * limit;
   const doctors = await Doctor.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Doctor.countDocuments(query);
 
@@ -42,7 +44,7 @@ export const getDoctors = asyncHandler(async (req, res) => {
     status: 'success',
     results: doctors.length,
     total,
-    page: Number(page),
+    page,
     data: { doctors }
   });
 });
@@ -72,15 +74,23 @@ export const updateDoctor = asyncHandler(async (req, res, next) => {
 
 // update just the availability schedule
 export const updateAvailability = asyncHandler(async (req, res, next) => {
+  if (!['admin', 'doctor'].includes(req.user?.role)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { availability } = req.body;
   if (!availability) return next(new AppError('Availability is required', 400));
 
-  const doctor = await Doctor.findByIdAndUpdate(
-    req.params.id,
-    { availability },
-    { new: true }
-  );
+  const doctor = await Doctor.findById(req.params.id);
   if (!doctor) return next(new AppError('Doctor not found', 404));
+
+  // A doctor may only change their own linked schedule; admins can change any.
+  if (req.user.role !== 'admin' && String(doctor.userId) !== String(req.user.id)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
+  doctor.availability = availability;
+  await doctor.save();
 
   res.json({
     status: 'success',

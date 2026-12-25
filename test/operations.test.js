@@ -15,11 +15,21 @@ import Drug from '../src/modules/pharmacy/models/Drug.js';
 import Dispense from '../src/modules/pharmacy/models/Dispense.js';
 import Invoice from '../src/modules/billing/models/Invoice.js';
 import Notification from '../src/modules/notifications/models/Notification.js';
+import User from '../src/modules/auth/models/User.js';
+import { queryChain } from './helpers.js';
 
 test('API errors identify the request and provide field paths; readiness reflects database state', async () => {
   process.env.LAB_MODE = 'false';
-  process.env.JWT_SECRET = 'operations-test-only';
+  process.env.JWT_SECRET = 'operations-test-only-0123456789abcdef';
   delete process.env.LAZY_DB; delete process.env.VERCEL;
+  const originalFindUserById = User.findById;
+  User.findById = (id) =>
+    queryChain(
+      id === 'test'
+        ? { _id: id, email: 'test@example.com', role: 'admin', isActive: true, tokenVersion: 0 }
+        : null,
+      {},
+    );
   const { default: app } = await import('../src/app.js');
   const server = createServer(app);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -28,7 +38,7 @@ test('API errors identify the request and provide field paths; readiness reflect
     const ready = await fetch(`${origin}/ready`);
     assert.equal(ready.status, 503);
     assert.equal((await ready.json()).database, 'disconnected');
-    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt.sign({ id: 'test', role: 'admin' }, process.env.JWT_SECRET)}` };
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt.sign({ id: 'test', role: 'admin', type: 'access', tokenVersion: 0 }, process.env.JWT_SECRET)}` };
     const invalid = await fetch(`${origin}/api/patients`, { method: 'POST', headers, body: '{}' });
     const error = await invalid.json();
     assert.equal(invalid.status, 400);
@@ -39,7 +49,10 @@ test('API errors identify the request and provide field paths; readiness reflect
     assert.equal((await malformed.json()).message, 'Request body must contain valid JSON.');
     const missing = await fetch(`${origin}/missing`);
     assert.notEqual(missing.headers.get('x-request-id'), invalid.headers.get('x-request-id'));
-  } finally { await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    User.findById = originalFindUserById;
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test('unexpected errors do not expose internal connection details', () => {

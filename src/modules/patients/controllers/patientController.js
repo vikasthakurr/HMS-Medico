@@ -1,5 +1,7 @@
 import Patient from '../models/Patient.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { hasRole, isPatient, isStaff, STAFF_ROLES } from '../../../common/utils/ownership.js';
+import { escapeRegex, parsePagination } from '../../../common/utils/query.js';
 
 // create a new patient
 export const createPatient = asyncHandler(async (req, res, next) => {
@@ -12,26 +14,32 @@ export const createPatient = asyncHandler(async (req, res, next) => {
 });
 
 // get all patients (with optional search + pagination)
-export const getPatients = asyncHandler(async (req, res) => {
-  const { search, page = 1, limit = 10 } = req.query;
+export const getPatients = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, STAFF_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
+  const { search } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = { isActive: true };
+  if (isPatient(req.user)) query.userId = String(req.user.id);
 
   // search by name, email or phone
   if (search) {
+    const pattern = escapeRegex(search);
     query.$or = [
-      { firstName: { $regex: search } },
-      { lastName: { $regex: search } },
-      { email: { $regex: search } },
-      { phone: { $regex: search } }
+      { firstName: { $regex: pattern, $options: 'i' } },
+      { lastName: { $regex: pattern, $options: 'i' } },
+      { email: { $regex: pattern, $options: 'i' } },
+      { phone: { $regex: pattern, $options: 'i' } }
     ];
   }
 
-  const skip = (page - 1) * (Number(limit) + 1);
   const patients = await Patient.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Patient.countDocuments(query);
 
@@ -39,15 +47,23 @@ export const getPatients = asyncHandler(async (req, res) => {
     status: 'success',
     results: patients.length,
     total,
-    page: Number(page),
+    page,
     data: { patients }
   });
 });
 
 // get single patient by id
 export const getPatient = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !isStaff(req.user)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const patient = await Patient.findById(req.params.id);
   if (!patient) return next(new AppError('Patient not found', 404));
+
+  if (isPatient(req.user) && String(patient.userId) !== String(req.user.id)) {
+    return next(new AppError('Not authorized', 403));
+  }
 
   res.json({ status: 'success', data: { patient } });
 });

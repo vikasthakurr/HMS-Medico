@@ -9,6 +9,7 @@ import AppError from "./common/utils/appError.js";
 import { fileURLToPath } from "node:url";
 import { errorHandler, verifyToken } from "./common/index.js";
 import { connectDb, dbReady } from "./config/db.js";
+import { isLabModeEnabled, validateJwtSecret } from "./config/security.js";
 import authRoutes from "./modules/auth/routes/authRoutes.js";
 import patientRoutes from "./modules/patients/routes/patientRoutes.js";
 import doctorRoutes from "./modules/doctors/routes/doctorRoutes.js";
@@ -19,8 +20,12 @@ import pharmacyRoutes from "./modules/pharmacy/routes/pharmacyRoutes.js";
 import billingRoutes from "./modules/billing/routes/billingRoutes.js";
 import notificationRoutes from "./modules/notifications/routes/notificationRoutes.js";
 
+validateJwtSecret(process.env.JWT_SECRET);
+
 const app = express();
-const labMode = process.env.LAB_MODE === "true";
+// Keep query parameters as strings so objects cannot be interpreted as Mongo operators.
+app.set("query parser", "simple");
+const labMode = isLabModeEnabled(process.env);
 const labUser = {
   _id: "000000000000000000000001",
   firstName: "Student",
@@ -55,6 +60,14 @@ const limiter = rateLimit({
 app.use(limiter);
 
 app.use(express.json());
+app.use((req, res, next) => {
+  for (const [key, value] of Object.entries(req.query)) {
+    if (typeof value !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) {
+      return next(new AppError("Invalid query parameters", 400));
+    }
+  }
+  next();
+});
 
 // health check
 app.get("/health", (req, res) => {
@@ -103,7 +116,18 @@ app.use("/api", (req, res, next) => {
         message: "Lab access requires JWT_SECRET to be set.",
       });
   }
-  req.headers.authorization = `Bearer ${jwt.sign({ id: labUser._id, email: labUser.email, role: labUser.role }, process.env.JWT_SECRET, { expiresIn: "5m" })}`;
+  req.headers.authorization = `Bearer ${jwt.sign(
+    {
+      id: labUser._id,
+      email: labUser.email,
+      role: labUser.role,
+      type: "access",
+      tokenVersion: 0,
+      labMode: true,
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: "5m" }
+  )}`;
   next();
 });
 

@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema({
   },
   phone: { type: String },
   isActive: { type: Boolean, default: true },
+  tokenVersion: { type: Number, default: 0 },
   lastLogin: Date,
   refreshToken: { type: String, select: false },
   passwordResetToken: { type: String, select: false },
@@ -38,6 +39,7 @@ userSchema.methods.toJSON = function() {
   delete obj.refreshToken;
   delete obj.passwordResetToken;
   delete obj.passwordResetExpires;
+  delete obj.tokenVersion;
   delete obj.__v;
   return obj;
 };

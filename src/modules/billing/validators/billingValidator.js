@@ -6,8 +6,8 @@ export const createInvoiceSchema = Joi.object({
   recordId: Joi.string().optional(),
   items: Joi.array().items(Joi.object({
     description: Joi.string().required(),
-    category: Joi.string().optional(),
-    quantity: Joi.number().positive().optional(),
+    category: Joi.string().allow('').optional(),
+    quantity: Joi.number().integer().positive().max(100000).optional(),
     unitPrice: Joi.number().min(0).required()
   })).min(1).required(),
   tax: Joi.number().min(0).optional(),
