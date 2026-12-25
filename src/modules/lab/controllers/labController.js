@@ -150,13 +150,17 @@ export const enterResult = asyncHandler(async (req, res, next) => {
   const order = await LabOrder.findById(req.params.id);
   if (!order) return next(new AppError('Order not found', 404));
 
-  if (order.status === 'cancelled') {
-    return next(new AppError('Cannot add result to a cancelled order', 400));
+  if (order.status === 'completed') {
+    return next(new AppError('Completed results cannot be changed', 400));
+  }
+  if (order.status !== 'sample_collected') {
+    return next(new AppError('Sample must be collected before entering a result', 400));
   }
 
   order.result = result;
   order.resultNotes = resultNotes;
   order.resultDate = new Date();
+  order.status = 'completed';
   await order.save();
 
   res.json({ status: 'success', message: 'Result entered', data: { order } });
