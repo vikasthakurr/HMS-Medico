@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { verifyToken, authorize, validate } from '../../../common/index.js';
-import { createTestSchema, createOrderSchema, resultSchema } from '../validators/labValidator.js';
+import { createTestSchema, updateTestSchema, createOrderSchema, resultSchema } from '../validators/labValidator.js';
 import * as labController from '../controllers/labController.js';
 
 const router = Router();
@@ -12,7 +12,7 @@ router.use(verifyToken);
 // only admin manages the catalog
 router.post('/tests', authorize('admin'), validate(createTestSchema), labController.createTest);
 router.get('/tests', labController.getTests);
-router.put('/tests/:id', authorize('admin'), labController.updateTest);
+router.put('/tests/:id', authorize('admin'), validate(updateTestSchema), labController.updateTest);
 
 /* ---- lab orders ---- */
 // doctor/admin can order tests

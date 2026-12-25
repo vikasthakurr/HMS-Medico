@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { verifyToken, authorize, validate } from '../../../common/index.js';
-import { createRecordSchema, prescriptionSchema, labOrderSchema } from '../validators/emrValidator.js';
+import { createRecordSchema, updateRecordSchema, prescriptionSchema, labOrderSchema } from '../validators/emrValidator.js';
 import * as emrController from '../controllers/emrController.js';
 
 const router = Router();
@@ -13,7 +13,7 @@ router.post('/', authorize('admin', 'doctor'), validate(createRecordSchema), emr
 router.get('/', emrController.getRecords);
 router.get('/patient/:patientId', emrController.getPatientHistory);
 router.get('/:id', emrController.getRecord);
-router.put('/:id', authorize('admin', 'doctor'), emrController.updateRecord);
+router.put('/:id', authorize('admin', 'doctor'), validate(updateRecordSchema), emrController.updateRecord);
 
 // add prescription / lab order
 router.post('/:id/prescriptions', authorize('admin', 'doctor'), validate(prescriptionSchema), emrController.addPrescription);
