@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import jwt from "jsonwebtoken";
 import User from "../src/modules/auth/models/User.js";
@@ -163,7 +162,7 @@ function frontend() {
 
 test("browser opens the homepage signed out without requesting protected data", () => {
   const { root, nodes, evaluate } = frontend();
-  assert.match(root.innerHTML, /HOSPITAL WORKSPACE/);
+  assert.match(root.innerHTML, /Hospital workspace/);
   assert.doesNotMatch(root.innerHTML, /id="auth-form"/);
   assert.match(
     nodes["#content"].innerHTML,
@@ -271,12 +270,10 @@ for (const [view, [service, validator, schemaName]] of Object.entries(
       return serialize(configs[viewUnderTest].fields, parent(configs[viewUnderTest].fields));
     })()`);
     const validators = await import(
-      fileURLToPath(
-        new URL(
-          `../src/modules/${service}/validators/${validator}Validator.js`,
-          import.meta.url,
-        ),
-      )
+      new URL(
+        `../src/modules/${service}/validators/${validator}Validator.js`,
+        import.meta.url,
+      ).href
     );
     const { error } = validators[schemaName].validate(
       JSON.parse(JSON.stringify(payload)),
