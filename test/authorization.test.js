@@ -6,11 +6,21 @@ import LabOrder from '../src/modules/lab/models/LabOrder.js';
 import Drug from '../src/modules/pharmacy/models/Drug.js';
 import Dispense from '../src/modules/pharmacy/models/Dispense.js';
 import Invoice from '../src/modules/billing/models/Invoice.js';
+import Appointment from '../src/modules/appointments/models/Appointment.js';
+import Doctor from '../src/modules/doctors/models/Doctor.js';
 import { getPatient, getPatients } from '../src/modules/patients/controllers/patientController.js';
 import { getRecord, getRecords } from '../src/modules/emr/controllers/emrController.js';
 import { getOrder, getOrders } from '../src/modules/lab/controllers/labController.js';
 import { getDispenses, getDrugs } from '../src/modules/pharmacy/controllers/pharmacyController.js';
 import { getInvoice, getInvoices } from '../src/modules/billing/controllers/billingController.js';
+import {
+  bookAppointment,
+  cancelAppointment,
+  getAppointment,
+  getAppointments,
+  rescheduleAppointment,
+  updateStatus,
+} from '../src/modules/appointments/controllers/appointmentController.js';
 import { callHandler, queryChain } from './helpers.js';
 
 const patientUser = { id: 'user-patient-1', role: 'patient' };
@@ -184,5 +194,207 @@ test('read endpoints deny roles outside their clinical or business scope', async
   } finally {
     MedicalRecord.find = originalFind;
     MedicalRecord.countDocuments = originalCount;
+  }
+});
+
+test('patients can only book for their own profile with server-derived names', async () => {
+  const originalPatientFind = Patient.find;
+  const originalPatientFindById = Patient.findById;
+  const originalDoctorFindById = Doctor.findById;
+  const originalAppointmentFind = Appointment.find;
+  const originalAppointmentCreate = Appointment.create;
+  try {
+    let created;
+    Patient.find = () => queryChain([{ _id: 'pat-own' }]);
+    Patient.findById = async (id) =>
+      id === 'pat-own'
+        ? { _id: 'pat-own', firstName: 'Synthetic', lastName: 'Patient', userId: patientUser.id }
+        : { _id: id, firstName: 'Other', lastName: 'Patient', userId: 'user-other' };
+    Doctor.findById = async () => ({ _id: 'doc-1', firstName: 'Care', lastName: 'Doctor' });
+    Appointment.find = async () => [];
+    Appointment.create = async (data) => {
+      created = data;
+      return { ...data, _id: 'appt-new' };
+    };
+
+    const result = await callHandler(bookAppointment, {
+      user: patientUser,
+      body: {
+        patientId: 'pat-own',
+        patientName: 'Spoofed Patient',
+        doctorId: 'doc-1',
+        doctorName: 'Spoofed Doctor',
+        date: '2030-01-02',
+        startTime: '10:00',
+        endTime: '10:30',
+      },
+    });
+    assert.equal(result.status, 201);
+    assert.equal(created.patientName, 'Synthetic Patient');
+    assert.equal(created.doctorName, 'Care Doctor');
+    assert.equal(created.patientId, 'pat-own');
+    assert.equal(created.bookedBy, patientUser.id);
+
+    created = undefined;
+    const denied = await callHandler(bookAppointment, {
+      user: patientUser,
+      body: {
+        patientId: 'pat-other',
+        doctorId: 'doc-1',
+        date: '2030-01-02',
+        startTime: '11:00',
+        endTime: '11:30',
+      },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(created, undefined);
+  } finally {
+    Patient.find = originalPatientFind;
+    Patient.findById = originalPatientFindById;
+    Doctor.findById = originalDoctorFindById;
+    Appointment.find = originalAppointmentFind;
+    Appointment.create = originalAppointmentCreate;
+  }
+});
+
+test('appointment actions require the owning patient, assigned doctor, or authorized staff', async () => {
+  const originalPatientFind = Patient.find;
+  const originalDoctorFindOne = Doctor.findOne;
+  const originalAppointmentFindById = Appointment.findById;
+  const originalAppointmentFind = Appointment.find;
+  try {
+    let saved = 0;
+    const appointment = () => ({
+      _id: 'appt-1',
+      patientId: 'pat-own',
+      doctorId: 'doc-1',
+      status: 'scheduled',
+      save: async () => {
+        saved += 1;
+      },
+    });
+    Patient.find = () => queryChain([{ _id: 'pat-own' }]);
+    Doctor.findOne = (filter) =>
+      queryChain(filter.userId === doctorUser.id ? { _id: 'doc-1' } : null, {});
+    Appointment.find = async () => [];
+
+    let current = appointment();
+    Appointment.findById = async () => current;
+
+    const cancelled = await callHandler(cancelAppointment, {
+      user: patientUser,
+      params: { id: 'appt-1' },
+    });
+    assert.equal(cancelled.status, 200);
+    assert.equal(current.status, 'cancelled');
+    assert.equal(saved, 1);
+
+    current = { ...appointment(), patientId: 'pat-other' };
+    const deniedByPatient = await callHandler(cancelAppointment, {
+      user: patientUser,
+      params: { id: 'appt-1' },
+    });
+    assert.equal(deniedByPatient.status, 403);
+    assert.equal(saved, 1);
+
+    const rescheduled = await callHandler(rescheduleAppointment, {
+      user: { id: 'admin-1', role: 'admin' },
+      params: { id: 'appt-1' },
+      body: { date: '2030-02-03', startTime: '12:00', endTime: '12:30' },
+    });
+    assert.equal(rescheduled.status, 200);
+    assert.equal(current.startTime, '12:00');
+    assert.equal(saved, 2);
+
+    const doctorAllowed = await callHandler(rescheduleAppointment, {
+      user: doctorUser,
+      params: { id: 'appt-1' },
+      body: { date: '2030-02-04', startTime: '13:00', endTime: '13:30' },
+    });
+    assert.equal(doctorAllowed.status, 200);
+
+    const otherDoctor = await callHandler(rescheduleAppointment, {
+      user: { id: 'user-doctor-2', role: 'doctor' },
+      params: { id: 'appt-1' },
+      body: { date: '2030-02-05', startTime: '14:00', endTime: '14:30' },
+    });
+    assert.equal(otherDoctor.status, 403);
+
+    current = { ...appointment(), status: 'completed' };
+    const completedCancel = await callHandler(cancelAppointment, {
+      user: { id: 'admin-1', role: 'admin' },
+      params: { id: 'appt-1' },
+    });
+    assert.equal(completedCancel.status, 400);
+
+    current = { ...appointment(), patientId: 'pat-other' };
+    const unlinkedDoctorStatus = await callHandler(updateStatus, {
+      user: { id: 'user-doctor-2', role: 'doctor' },
+      params: { id: 'appt-1' },
+      body: { status: 'completed' },
+    });
+    assert.equal(unlinkedDoctorStatus.status, 403);
+
+    const assignedDoctorStatus = await callHandler(updateStatus, {
+      user: doctorUser,
+      params: { id: 'appt-1' },
+      body: { status: 'completed' },
+    });
+    assert.equal(assignedDoctorStatus.status, 200);
+  } finally {
+    Patient.find = originalPatientFind;
+    Doctor.findOne = originalDoctorFindOne;
+    Appointment.findById = originalAppointmentFindById;
+    Appointment.find = originalAppointmentFind;
+  }
+});
+
+test('appointment reads are scoped for patients and role-gated for staff', async () => {
+  const originalPatientFind = Patient.find;
+  const originalAppointmentFind = Appointment.find;
+  const originalAppointmentCount = Appointment.countDocuments;
+  const originalAppointmentFindById = Appointment.findById;
+  try {
+    let capturedFilter;
+    Patient.find = () => queryChain([{ _id: 'pat-own' }]);
+    Appointment.find = (filter) => {
+      capturedFilter = filter;
+      return queryChain([]);
+    };
+    Appointment.countDocuments = async () => 0;
+
+    const patientList = await callHandler(getAppointments, { user: patientUser, query: {} });
+    assert.equal(patientList.status, 200);
+    assert.deepEqual(capturedFilter.patientId, { $in: ['pat-own'] });
+
+    const deniedFilter = await callHandler(getAppointments, {
+      user: patientUser,
+      query: { patientId: 'pat-other' },
+    });
+    assert.equal(deniedFilter.status, 403);
+
+    const deniedRole = await callHandler(getAppointments, {
+      user: { id: 'u-pharm', role: 'pharmacist' },
+      query: {},
+    });
+    assert.equal(deniedRole.status, 403);
+
+    Appointment.findById = async () => ({ _id: 'appt-1', patientId: 'pat-other' });
+    const deniedDetail = await callHandler(getAppointment, {
+      user: patientUser,
+      params: { id: 'appt-1' },
+    });
+    assert.equal(deniedDetail.status, 403);
+
+    const staffDetail = await callHandler(getAppointment, {
+      user: { id: 'reception-1', role: 'receptionist' },
+      params: { id: 'appt-1' },
+    });
+    assert.equal(staffDetail.status, 200);
+  } finally {
+    Patient.find = originalPatientFind;
+    Appointment.find = originalAppointmentFind;
+    Appointment.countDocuments = originalAppointmentCount;
+    Appointment.findById = originalAppointmentFindById;
   }
 });
