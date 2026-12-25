@@ -21,7 +21,7 @@ Hospital Management System (HMS) web application with doctor scheduling, patient
 ## Getting Started
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) (v16+ or v18+ recommended)
+- [Node.js](https://nodejs.org/) (v20.19+ or v22+)
 - Modern Web Browser (Chrome, Firefox, Safari)
 - Git installed on your system
 
