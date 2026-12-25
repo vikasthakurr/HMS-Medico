@@ -5,13 +5,14 @@ import { asyncHandler, AppError } from '../../../common/index.js';
 
 // helper to generate tokens
 const generateTokens = (user) => {
+  const tokenVersion = Number(user.tokenVersion ?? 0);
   const accessToken = jwt.sign(
-    { id: user._id, email: user.email, role: user.role },
+    { id: user._id, email: user.email, role: user.role, type: 'access', tokenVersion },
     process.env.JWT_SECRET,
-    { expiresIn: '7d' }
+    { expiresIn: '15m' }
   );
   const refreshToken = jwt.sign(
-    { id: user._id },
+    { id: user._id, type: 'refresh', tokenVersion },
     process.env.JWT_SECRET,
     { expiresIn: '30d' }
   );
@@ -81,9 +82,15 @@ export const refreshToken = asyncHandler(async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+    if (decoded.type !== 'refresh' || !Number.isInteger(decoded.tokenVersion)) {
+      return next(new AppError('Invalid refresh token', 401));
+    }
     const user = await User.findById(decoded.id).select('+refreshToken');
 
-    if (!user || user.refreshToken !== refreshToken) {
+    if (!user || !user.isActive || user.refreshToken !== refreshToken) {
+      return next(new AppError('Invalid refresh token', 401));
+    }
+    if (decoded.tokenVersion !== Number(user.tokenVersion ?? 0)) {
       return next(new AppError('Invalid refresh token', 401));
     }
 
@@ -99,7 +106,10 @@ export const refreshToken = asyncHandler(async (req, res, next) => {
 
 // logout
 export const logout = asyncHandler(async (req, res) => {
-  await User.findByIdAndUpdate(req.user.id, { refreshToken: null });
+  await User.findByIdAndUpdate(req.user.id, {
+    refreshToken: null,
+    $inc: { tokenVersion: 1 },
+  });
   res.json({ status: 'success', message: 'Logged out' });
 });
 
@@ -114,12 +124,15 @@ export const getProfile = asyncHandler(async (req, res, next) => {
 export const changePassword = asyncHandler(async (req, res, next) => {
   const { currentPassword, newPassword } = req.body;
   const user = await User.findById(req.user.id).select('+password');
+  if (!user) return next(new AppError('User not found', 404));
 
   if (!(await user.comparePassword(currentPassword))) {
     return next(new AppError('Current password is wrong', 401));
   }
 
   user.password = newPassword;
+  user.refreshToken = null;
+  user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
   await user.save();
 
   res.json({ status: 'success', message: 'Password changed' });
@@ -160,6 +173,8 @@ export const resetPassword = asyncHandler(async (req, res, next) => {
   user.password = newPassword;
   user.passwordResetToken = undefined;
   user.passwordResetExpires = undefined;
+  user.refreshToken = null;
+  user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
   await user.save();
 
   res.json({ status: 'success', message: 'Password reset done' });

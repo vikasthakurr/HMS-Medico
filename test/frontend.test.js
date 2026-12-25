@@ -5,9 +5,12 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import jwt from "jsonwebtoken";
+import User from "../src/modules/auth/models/User.js";
+import { queryChain } from "./helpers.js";
 
 let server;
 let origin;
+let originalFindUserById;
 const secret = "isolated-frontend-test-secret-0123456789abcdef";
 const listen = (server) =>
   new Promise((resolve, reject) => {
@@ -18,11 +21,22 @@ const close = (server) => new Promise((resolve) => server.close(resolve));
 before(async () => {
   process.env.JWT_SECRET = secret;
   process.env.LAB_MODE = "false";
+  originalFindUserById = User.findById;
+  User.findById = (id) =>
+    queryChain(
+      id === "student-admin"
+        ? { _id: id, email: "student@example.com", role: "admin", isActive: true, tokenVersion: 0 }
+        : id === "student-patient"
+          ? { _id: id, email: "patient@example.com", role: "patient", isActive: true, tokenVersion: 0 }
+          : null,
+      {},
+    );
   const { default: app } = await import("../src/app.js");
   server = createServer(app);
   origin = `http://127.0.0.1:${await listen(server)}`;
 });
 after(async () => {
+  User.findById = originalFindUserById;
   if (server) await close(server);
 });
 test("app serves the workspace and assets without authentication or API quota usage", async () => {
@@ -61,7 +75,13 @@ test("static middleware preserves protected APIs and JSON 404 responses", async 
 
 test("request bodies are parsed and validated before reaching a module", async () => {
   const token = jwt.sign(
-    { id: "student", role: "admin", email: "student@example.com" },
+    {
+      id: "student-admin",
+      role: "admin",
+      email: "student@example.com",
+      type: "access",
+      tokenVersion: 0,
+    },
     secret,
   );
   const response = await fetch(origin + "/api/patients", {
@@ -73,7 +93,10 @@ test("request bodies are parsed and validated before reaching a module", async (
     body: JSON.stringify({}),
   });
   assert.equal(response.status, 400);
-  const forbidden = jwt.sign({ id: "student", role: "patient" }, secret);
+  const forbidden = jwt.sign(
+    { id: "student-patient", role: "patient", type: "access", tokenVersion: 0 },
+    secret,
+  );
   const denied = await fetch(origin + "/api/patients", {
     method: "POST",
     headers: {
@@ -263,7 +286,10 @@ for (const [view, [service, validator, schemaName]] of Object.entries(
 }
 
 test("service status lists all nine modules, requires login and excludes the unimplemented admin module", async () => {
-  const token = jwt.sign({ id: "student", role: "admin" }, secret);
+  const token = jwt.sign(
+    { id: "student-admin", role: "admin", type: "access", tokenVersion: 0 },
+    secret,
+  );
   const response = await fetch(origin + "/api/services", {
     headers: { Authorization: `Bearer ${token}` },
   });

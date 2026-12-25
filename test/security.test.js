@@ -4,12 +4,34 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import jwt from 'jsonwebtoken';
 import User from '../src/modules/auth/models/User.js';
-import { forgotPassword, register } from '../src/modules/auth/controllers/authController.js';
+import {
+  changePassword,
+  forgotPassword,
+  logout,
+  refreshToken,
+  register,
+  resetPassword,
+} from '../src/modules/auth/controllers/authController.js';
+import { verifyToken } from '../src/common/middleware/authMiddleware.js';
 import { isLabModeEnabled, validateJwtSecret } from '../src/config/security.js';
-import { callHandler } from './helpers.js';
+import { callHandler, queryChain } from './helpers.js';
 
 const secret = 'security-test-jwt-secret-0123456789abcdef';
 process.env.JWT_SECRET = secret;
+
+const runVerifyToken = (authorization) =>
+  new Promise((resolve) => {
+    const req = { headers: authorization ? { authorization } : {} };
+    const res = { status() { return this; }, json() { return this; } };
+    const next = (err) => {
+      if (err) {
+        resolve({ status: err.statusCode || 500, message: err.message });
+        return;
+      }
+      resolve({ status: 200, user: req.user });
+    };
+    verifyToken(req, res, next);
+  });
 
 test('registration ignores a client-supplied role and creates a patient', async () => {
   const originalFindOne = User.findOne;
@@ -44,6 +66,11 @@ test('registration ignores a client-supplied role and creates a patient', async 
     assert.equal(result.body.data.user.role, 'patient');
     const decoded = jwt.verify(result.body.data.accessToken, secret);
     assert.equal(decoded.role, 'patient');
+    assert.equal(decoded.type, 'access');
+    assert.equal(decoded.tokenVersion, 0);
+    const refresh = jwt.verify(result.body.data.refreshToken, secret);
+    assert.equal(refresh.type, 'refresh');
+    assert.equal(refresh.tokenVersion, 0);
   } finally {
     User.findOne = originalFindOne;
     User.create = originalCreate;
@@ -171,5 +198,132 @@ test('startup validation rejects missing, placeholder, and weak JWT secrets', as
     );
   } finally {
     process.env.JWT_SECRET = previous;
+  }
+});
+
+test('access and refresh tokens are separated and tokenVersion revokes outstanding access', async () => {
+  const originalFindById = User.findById;
+  try {
+    const activeUser = {
+      _id: 'user-1',
+      email: 'synthetic@example.test',
+      role: 'patient',
+      isActive: true,
+      tokenVersion: 1,
+    };
+    User.findById = () => queryChain(activeUser, {});
+
+    const refreshAsAccess = jwt.sign(
+      { id: 'user-1', type: 'refresh', tokenVersion: 1 },
+      secret,
+    );
+    assert.equal(
+      (await runVerifyToken(`Bearer ${refreshAsAccess}`)).status,
+      401,
+    );
+
+    const accessAsRefresh = jwt.sign(
+      { id: 'user-1', type: 'access', tokenVersion: 1 },
+      secret,
+    );
+    const wrongRefresh = await callHandler(refreshToken, {
+      body: { refreshToken: accessAsRefresh },
+    });
+    assert.equal(wrongRefresh.status, 401);
+
+    const staleAccess = jwt.sign(
+      { id: 'user-1', role: 'patient', type: 'access', tokenVersion: 0 },
+      secret,
+    );
+    assert.equal((await runVerifyToken(`Bearer ${staleAccess}`)).status, 401);
+
+    const legacyToken = jwt.sign({ id: 'user-1', role: 'patient' }, secret);
+    assert.equal((await runVerifyToken(`Bearer ${legacyToken}`)).status, 401);
+
+    const validAccess = jwt.sign(
+      { id: 'user-1', role: 'admin', type: 'access', tokenVersion: 1 },
+      secret,
+    );
+    const valid = await runVerifyToken(`Bearer ${validAccess}`);
+    assert.equal(valid.status, 200);
+    // Signed-in role claims are not trusted; the active database role is used.
+    assert.equal(valid.user.role, 'patient');
+
+    User.findById = () =>
+      queryChain({ ...activeUser, isActive: false }, {});
+    assert.equal((await runVerifyToken(`Bearer ${validAccess}`)).status, 401);
+  } finally {
+    User.findById = originalFindById;
+  }
+});
+
+test('logout, password change, and password reset increment tokenVersion', async () => {
+  const originalFindByIdAndUpdate = User.findByIdAndUpdate;
+  const originalFindById = User.findById;
+  const originalFindOne = User.findOne;
+  try {
+    let update;
+    User.findByIdAndUpdate = async (id, payload) => {
+      update = { id, payload };
+      return {};
+    };
+    const loggedOut = await callHandler(logout, { user: { id: 'user-1' } });
+    assert.equal(loggedOut.status, 200);
+    assert.equal(update.payload.$inc.tokenVersion, 1);
+    assert.equal(update.payload.refreshToken, null);
+
+    let passwordUser;
+    User.findById = () =>
+      queryChain(
+        (passwordUser = {
+          tokenVersion: 4,
+          comparePassword: async (candidate) => candidate === 'Current-Passw0rd!',
+          save: async () => {
+            passwordUser.saved = true;
+          },
+        }),
+        {},
+      );
+    const changed = await callHandler(changePassword, {
+      user: { id: 'user-1' },
+      body: {
+        currentPassword: 'Current-Passw0rd!',
+        newPassword: 'New-Synthetic-Passw0rd!',
+      },
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(passwordUser.tokenVersion, 5);
+    assert.equal(passwordUser.refreshToken, null);
+    assert.equal(passwordUser.password, 'New-Synthetic-Passw0rd!');
+    assert.equal(passwordUser.saved, true);
+
+    let resetUser;
+    User.findOne = async () =>
+      (resetUser = {
+        tokenVersion: 2,
+        refreshToken: 'stored-refresh-token',
+        passwordResetToken: 'hashed',
+        passwordResetExpires: new Date(),
+        save: async () => {
+          resetUser.saved = true;
+        },
+      });
+    const reset = await callHandler(resetPassword, {
+      body: {
+        token: 'synthetic-reset-token',
+        newPassword: 'Reset-Synthetic-Passw0rd!',
+      },
+    });
+    assert.equal(reset.status, 200);
+    assert.equal(resetUser.tokenVersion, 3);
+    assert.equal(resetUser.refreshToken, null);
+    assert.equal(resetUser.password, 'Reset-Synthetic-Passw0rd!');
+    assert.equal(resetUser.passwordResetToken, undefined);
+    assert.equal(resetUser.passwordResetExpires, undefined);
+    assert.equal(resetUser.saved, true);
+  } finally {
+    User.findByIdAndUpdate = originalFindByIdAndUpdate;
+    User.findById = originalFindById;
+    User.findOne = originalFindOne;
   }
 });

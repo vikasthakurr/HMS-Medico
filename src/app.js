@@ -106,7 +106,18 @@ app.use("/api", (req, res, next) => {
         message: "Lab access requires JWT_SECRET to be set.",
       });
   }
-  req.headers.authorization = `Bearer ${jwt.sign({ id: labUser._id, email: labUser.email, role: labUser.role }, process.env.JWT_SECRET, { expiresIn: "5m" })}`;
+  req.headers.authorization = `Bearer ${jwt.sign(
+    {
+      id: labUser._id,
+      email: labUser.email,
+      role: labUser.role,
+      type: "access",
+      tokenVersion: 0,
+      labMode: true,
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: "5m" }
+  )}`;
   next();
 });
 
