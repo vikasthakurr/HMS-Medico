@@ -23,6 +23,8 @@ import notificationRoutes from "./modules/notifications/routes/notificationRoute
 validateJwtSecret(process.env.JWT_SECRET);
 
 const app = express();
+// Keep query parameters as strings so objects cannot be interpreted as Mongo operators.
+app.set("query parser", "simple");
 const labMode = isLabModeEnabled(process.env);
 const labUser = {
   _id: "000000000000000000000001",
@@ -58,6 +60,14 @@ const limiter = rateLimit({
 app.use(limiter);
 
 app.use(express.json());
+app.use((req, res, next) => {
+  for (const [key, value] of Object.entries(req.query)) {
+    if (typeof value !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) {
+      return next(new AppError("Invalid query parameters", 400));
+    }
+  }
+  next();
+});
 
 // health check
 app.get("/health", (req, res) => {

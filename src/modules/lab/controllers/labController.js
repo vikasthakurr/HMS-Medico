@@ -1,6 +1,7 @@
 import LabTest from '../models/LabTest.js';
 import LabOrder from '../models/LabOrder.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { escapeRegex } from '../../../common/utils/query.js';
 import {
   LAB_READ_ROLES,
   getOwnedPatientIds,
@@ -30,7 +31,7 @@ export const getTests = asyncHandler(async (req, res) => {
 
   const query = { isActive: true };
   if (category) query.category = category;
-  if (search) query.name = { $regex: search, $options: 'i' };
+  if (search) query.name = { $regex: escapeRegex(search), $options: 'i' };
 
   const tests = await LabTest.find(query).sort({ name: 1 });
 

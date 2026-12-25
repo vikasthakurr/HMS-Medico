@@ -1,6 +1,7 @@
 import Drug from '../models/Drug.js';
 import Dispense from '../models/Dispense.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { escapeRegex } from '../../../common/utils/query.js';
 import {
   PHARMACY_READ_ROLES,
   getOwnedPatientIds,
@@ -36,7 +37,7 @@ export const getDrugs = asyncHandler(async (req, res, next) => {
 
   const query = { isActive: true };
   if (category) query.category = category;
-  if (search) query.name = { $regex: search, $options: 'i' };
+  if (search) query.name = { $regex: escapeRegex(search), $options: 'i' };
 
   const drugs = await Drug.find(query).sort({ name: 1 });
 

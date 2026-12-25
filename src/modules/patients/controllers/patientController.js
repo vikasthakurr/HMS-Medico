@@ -1,6 +1,7 @@
 import Patient from '../models/Patient.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
 import { hasRole, isPatient, isStaff, STAFF_ROLES } from '../../../common/utils/ownership.js';
+import { escapeRegex } from '../../../common/utils/query.js';
 
 // create a new patient
 export const createPatient = asyncHandler(async (req, res, next) => {
@@ -25,11 +26,12 @@ export const getPatients = asyncHandler(async (req, res, next) => {
 
   // search by name, email or phone
   if (search) {
+    const pattern = escapeRegex(search);
     query.$or = [
-      { firstName: { $regex: search } },
-      { lastName: { $regex: search } },
-      { email: { $regex: search } },
-      { phone: { $regex: search } }
+      { firstName: { $regex: pattern, $options: 'i' } },
+      { lastName: { $regex: pattern, $options: 'i' } },
+      { email: { $regex: pattern, $options: 'i' } },
+      { phone: { $regex: pattern, $options: 'i' } }
     ];
   }
 
