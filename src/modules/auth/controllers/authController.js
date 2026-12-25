@@ -20,7 +20,7 @@ const generateTokens = (user) => {
 
 // register new user
 export const register = asyncHandler(async (req, res, next) => {
-  const { firstName, lastName, email, password, role, phone } = req.body;
+  const { firstName, lastName, email, password, phone } = req.body;
 
   // check if user exists
   const existing = await User.findOne({ email });
@@ -28,7 +28,8 @@ export const register = asyncHandler(async (req, res, next) => {
     return next(new AppError('Email already registered', 409));
   }
 
-  const user = await User.create({ firstName, lastName, email, password, role, phone });
+  // Public registration always creates a patient account.
+  const user = await User.create({ firstName, lastName, email, password, phone, role: 'patient' });
   const tokens = generateTokens(user);
 
   // save refresh token
