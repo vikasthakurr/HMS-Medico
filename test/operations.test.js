@@ -18,7 +18,7 @@ import Notification from '../src/modules/notifications/models/Notification.js';
 
 test('API errors identify the request and provide field paths; readiness reflects database state', async () => {
   process.env.LAB_MODE = 'false';
-  process.env.JWT_SECRET = 'operations-test-only';
+  process.env.JWT_SECRET = 'operations-test-only-0123456789abcdef';
   delete process.env.LAZY_DB; delete process.env.VERCEL;
   const { default: app } = await import('../src/app.js');
   const server = createServer(app);

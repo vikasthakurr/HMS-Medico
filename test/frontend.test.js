@@ -8,7 +8,7 @@ import jwt from "jsonwebtoken";
 
 let server;
 let origin;
-const secret = "isolated-frontend-test-secret";
+const secret = "isolated-frontend-test-secret-0123456789abcdef";
 const listen = (server) =>
   new Promise((resolve, reject) => {
     server.once("error", reject);

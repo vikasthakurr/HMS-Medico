@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import jwt from 'jsonwebtoken';
 import User from '../src/modules/auth/models/User.js';
 import { forgotPassword, register } from '../src/modules/auth/controllers/authController.js';
-import { isLabModeEnabled } from '../src/config/security.js';
+import { isLabModeEnabled, validateJwtSecret } from '../src/config/security.js';
 import { callHandler } from './helpers.js';
 
 const secret = 'security-test-jwt-secret-0123456789abcdef';
@@ -139,5 +139,37 @@ test('lab mode defaults off and is blocked in production unless explicitly allow
   } finally {
     if (server?.listening) await new Promise((resolve) => server.close(resolve));
     restore();
+  }
+});
+
+test('startup validation rejects missing, placeholder, and weak JWT secrets', async () => {
+  assert.equal(validateJwtSecret(secret), secret);
+  const previous = process.env.JWT_SECRET;
+  try {
+    delete process.env.JWT_SECRET;
+    assert.throws(() => validateJwtSecret(), /JWT_SECRET/);
+  } finally {
+    process.env.JWT_SECRET = previous;
+  }
+  for (const weak of [
+    '',
+    'short-secret',
+    'your_jwt_secret_here',
+    'replace-with-a-real-secret-0123456789',
+    'a'.repeat(40),
+    'abcdefgh'.repeat(4),
+    '12345678901234567890123456789012',
+  ]) {
+    assert.throws(() => validateJwtSecret(weak), /JWT_SECRET/);
+  }
+
+  try {
+    process.env.JWT_SECRET = 'your_jwt_secret_here';
+    await assert.rejects(
+      import('../src/app.js?invalid-jwt-secret-test'),
+      /JWT_SECRET/,
+    );
+  } finally {
+    process.env.JWT_SECRET = previous;
   }
 });
