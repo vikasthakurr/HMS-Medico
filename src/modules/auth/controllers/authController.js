@@ -126,17 +126,23 @@ export const changePassword = asyncHandler(async (req, res, next) => {
 });
 
 // forgot password - generates reset token
-export const forgotPassword = asyncHandler(async (req, res, next) => {
-  const user = await User.findOne({ email: req.body.email });
-  if (!user) return next(new AppError('No user with that email', 404));
-
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const email = typeof req.body.email === 'string' ? req.body.email : '';
   const resetToken = crypto.randomBytes(32).toString('hex');
-  user.passwordResetToken = crypto.createHash('sha256').update(resetToken).digest('hex');
-  user.passwordResetExpires = Date.now() + 10 * 60 * 1000; // 10 min
-  await user.save({ validateBeforeSave: false });
+  const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+  const user = await User.findOne({ email });
 
-  // in production send this via email
-  res.json({ status: 'success', message: 'Reset token generated', resetToken });
+  if (user) {
+    user.passwordResetToken = hashedToken;
+    user.passwordResetExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 min
+    await user.save({ validateBeforeSave: false });
+    // Deliver resetToken out of band (email) in production; never return it.
+  }
+
+  res.json({
+    status: 'success',
+    message: 'If an account with that email exists, password reset instructions have been sent.'
+  });
 });
 
 // reset password with token
