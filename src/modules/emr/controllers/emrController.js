@@ -126,7 +126,7 @@ export const addPrescription = asyncHandler(async (req, res, next) => {
   const record = await MedicalRecord.findById(req.params.id);
   if (!record) return next(new AppError('Record not found', 404));
 
-  record.prescriptions = [{ medicine, dosage, frequency, duration, notes }];
+  record.prescriptions.push({ medicine, dosage, frequency, duration, notes });
   await record.save();
 
   res.json({
