@@ -13,6 +13,7 @@ import { getRecord, getRecords } from '../src/modules/emr/controllers/emrControl
 import { getOrder, getOrders } from '../src/modules/lab/controllers/labController.js';
 import { getDispenses, getDrugs } from '../src/modules/pharmacy/controllers/pharmacyController.js';
 import { getInvoice, getInvoices } from '../src/modules/billing/controllers/billingController.js';
+import { updateAvailability } from '../src/modules/doctors/controllers/doctorController.js';
 import {
   bookAppointment,
   cancelAppointment,
@@ -396,5 +397,73 @@ test('appointment reads are scoped for patients and role-gated for staff', async
     Appointment.find = originalAppointmentFind;
     Appointment.countDocuments = originalAppointmentCount;
     Appointment.findById = originalAppointmentFindById;
+  }
+});
+
+test('only the linked doctor or an admin can update a doctor schedule', async () => {
+  const originalFindById = Doctor.findById;
+  try {
+    let saved = 0;
+    let current = {
+      _id: 'doc-1',
+      userId: doctorUser.id,
+      availability: [],
+      save: async () => {
+        saved += 1;
+      },
+    };
+    Doctor.findById = async () => current;
+    const schedule = [
+      { day: 'monday', startTime: '09:00', endTime: '12:00', isAvailable: true },
+    ];
+
+    const ownUpdate = await callHandler(updateAvailability, {
+      user: doctorUser,
+      params: { id: 'doc-1' },
+      body: { availability: schedule },
+    });
+    assert.equal(ownUpdate.status, 200);
+    assert.equal(saved, 1);
+    assert.deepEqual(current.availability, schedule);
+
+    current = {
+      _id: 'doc-2',
+      userId: 'user-doctor-2',
+      availability: [],
+      save: async () => {
+        saved += 1;
+      },
+    };
+    const denied = await callHandler(updateAvailability, {
+      user: doctorUser,
+      params: { id: 'doc-2' },
+      body: { availability: schedule },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(saved, 1);
+
+    const adminUpdate = await callHandler(updateAvailability, {
+      user: { id: 'admin-1', role: 'admin' },
+      params: { id: 'doc-2' },
+      body: { availability: schedule },
+    });
+    assert.equal(adminUpdate.status, 200);
+    assert.equal(saved, 2);
+
+    const deniedRole = await callHandler(updateAvailability, {
+      user: { id: 'nurse-1', role: 'nurse' },
+      params: { id: 'doc-2' },
+      body: { availability: schedule },
+    });
+    assert.equal(deniedRole.status, 403);
+
+    const missing = await callHandler(updateAvailability, {
+      user: doctorUser,
+      params: { id: 'doc-2' },
+      body: {},
+    });
+    assert.equal(missing.status, 400);
+  } finally {
+    Doctor.findById = originalFindById;
   }
 });

@@ -72,15 +72,23 @@ export const updateDoctor = asyncHandler(async (req, res, next) => {
 
 // update just the availability schedule
 export const updateAvailability = asyncHandler(async (req, res, next) => {
+  if (!['admin', 'doctor'].includes(req.user?.role)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { availability } = req.body;
   if (!availability) return next(new AppError('Availability is required', 400));
 
-  const doctor = await Doctor.findByIdAndUpdate(
-    req.params.id,
-    { availability },
-    { new: true }
-  );
+  const doctor = await Doctor.findById(req.params.id);
   if (!doctor) return next(new AppError('Doctor not found', 404));
+
+  // A doctor may only change their own linked schedule; admins can change any.
+  if (req.user.role !== 'admin' && String(doctor.userId) !== String(req.user.id)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
+  doctor.availability = availability;
+  await doctor.save();
 
   res.json({
     status: 'success',
