@@ -1,6 +1,15 @@
 import Drug from '../models/Drug.js';
 import Dispense from '../models/Dispense.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import {
+  PHARMACY_READ_ROLES,
+  getOwnedPatientIds,
+  hasRole,
+  isPatient,
+  ownsPatient,
+} from '../../../common/utils/ownership.js';
+
+const DISPENSE_READ_ROLES = ['admin', 'doctor', 'nurse', 'receptionist', 'pharmacist'];
 
 /* ---------- Drug Inventory ---------- */
 
@@ -18,7 +27,11 @@ export const createDrug = asyncHandler(async (req, res, next) => {
 });
 
 // list drugs (optional search + category filter)
-export const getDrugs = asyncHandler(async (req, res) => {
+export const getDrugs = asyncHandler(async (req, res, next) => {
+  if (!hasRole(req.user, PHARMACY_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { search, category } = req.query;
 
   const query = { isActive: true };
@@ -36,6 +49,10 @@ export const getDrugs = asyncHandler(async (req, res) => {
 
 // get single drug
 export const getDrug = asyncHandler(async (req, res, next) => {
+  if (!hasRole(req.user, PHARMACY_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const drug = await Drug.findById(req.params.id);
   if (!drug) return next(new AppError('Drug not found', 404));
 
@@ -146,11 +163,23 @@ export const dispenseDrugs = asyncHandler(async (req, res, next) => {
 });
 
 // list dispense records (filter by patient)
-export const getDispenses = asyncHandler(async (req, res) => {
+export const getDispenses = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, DISPENSE_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { patientId, page = 1, limit = 10 } = req.query;
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (patientId && !ownsPatient(ownedIds, patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+    query.patientId = { $in: ownedIds };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
 
   const skip = (page - 1) * limit;
   const dispenses = await Dispense.find(query)

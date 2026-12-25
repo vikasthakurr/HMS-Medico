@@ -1,5 +1,12 @@
 import Invoice from '../models/Invoice.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import {
+  BILLING_READ_ROLES,
+  getOwnedPatientIds,
+  hasRole,
+  isPatient,
+  ownsPatient,
+} from '../../../common/utils/ownership.js';
 
 // helper - work out amount for each line + subtotal
 const buildItems = (items) => {
@@ -68,11 +75,23 @@ export const createInvoice = asyncHandler(async (req, res, next) => {
 });
 
 // list invoices (filter by patient or status)
-export const getInvoices = asyncHandler(async (req, res) => {
+export const getInvoices = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, BILLING_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { patientId, status, page = 1, limit = 10 } = req.query;
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (patientId && !ownsPatient(ownedIds, patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+    query.patientId = { $in: ownedIds };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (status) query.status = status;
 
   const skip = (page - 1) * limit;
@@ -94,8 +113,19 @@ export const getInvoices = asyncHandler(async (req, res) => {
 
 // get single invoice
 export const getInvoice = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, BILLING_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const invoice = await Invoice.findById(req.params.id);
   if (!invoice) return next(new AppError('Invoice not found', 404));
+
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (!ownsPatient(ownedIds, invoice.patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+  }
 
   res.json({ status: 'success', data: { invoice } });
 });

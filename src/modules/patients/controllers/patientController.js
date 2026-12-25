@@ -1,5 +1,6 @@
 import Patient from '../models/Patient.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { hasRole, isPatient, isStaff, STAFF_ROLES } from '../../../common/utils/ownership.js';
 
 // create a new patient
 export const createPatient = asyncHandler(async (req, res, next) => {
@@ -12,10 +13,15 @@ export const createPatient = asyncHandler(async (req, res, next) => {
 });
 
 // get all patients (with optional search + pagination)
-export const getPatients = asyncHandler(async (req, res) => {
+export const getPatients = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, STAFF_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { search, page = 1, limit = 10 } = req.query;
 
   const query = { isActive: true };
+  if (isPatient(req.user)) query.userId = String(req.user.id);
 
   // search by name, email or phone
   if (search) {
@@ -46,8 +52,16 @@ export const getPatients = asyncHandler(async (req, res) => {
 
 // get single patient by id
 export const getPatient = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !isStaff(req.user)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const patient = await Patient.findById(req.params.id);
   if (!patient) return next(new AppError('Patient not found', 404));
+
+  if (isPatient(req.user) && String(patient.userId) !== String(req.user.id)) {
+    return next(new AppError('Not authorized', 403));
+  }
 
   res.json({ status: 'success', data: { patient } });
 });

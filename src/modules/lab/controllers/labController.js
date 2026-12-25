@@ -1,6 +1,13 @@
 import LabTest from '../models/LabTest.js';
 import LabOrder from '../models/LabOrder.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import {
+  LAB_READ_ROLES,
+  getOwnedPatientIds,
+  hasRole,
+  isPatient,
+  ownsPatient,
+} from '../../../common/utils/ownership.js';
 
 /* ---------- Test Catalog ---------- */
 
@@ -63,11 +70,23 @@ export const createOrder = asyncHandler(async (req, res, next) => {
 });
 
 // list lab orders (filter by patient or status)
-export const getOrders = asyncHandler(async (req, res) => {
+export const getOrders = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, LAB_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const { patientId, status, page = 1, limit = 10 } = req.query;
 
   const query = {};
-  if (patientId) query.patientId = patientId;
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (patientId && !ownsPatient(ownedIds, patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+    query.patientId = { $in: ownedIds };
+  } else if (patientId) {
+    query.patientId = patientId;
+  }
   if (status) query.status = status;
 
   const skip = (page - 1) * limit;
@@ -89,8 +108,19 @@ export const getOrders = asyncHandler(async (req, res) => {
 
 // get single order
 export const getOrder = asyncHandler(async (req, res, next) => {
+  if (!isPatient(req.user) && !hasRole(req.user, LAB_READ_ROLES)) {
+    return next(new AppError('Not authorized', 403));
+  }
+
   const order = await LabOrder.findById(req.params.id);
   if (!order) return next(new AppError('Order not found', 404));
+
+  if (isPatient(req.user)) {
+    const ownedIds = await getOwnedPatientIds(req.user);
+    if (!ownsPatient(ownedIds, order.patientId)) {
+      return next(new AppError('Not authorized', 403));
+    }
+  }
 
   res.json({ status: 'success', data: { order } });
 });
