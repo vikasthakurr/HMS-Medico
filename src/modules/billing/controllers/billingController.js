@@ -8,22 +8,31 @@ import {
   ownsPatient,
 } from '../../../common/utils/ownership.js';
 
+const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+
 // helper - work out amount for each line + subtotal
 const buildItems = (items) => {
   let subtotal = 0;
   const built = items.map(item => {
-    const quantity = item.quantity || 1;
-    const amount = item.unitPrice;
+    const quantity = item.quantity ?? 1;
+    const unitPrice = Number(item.unitPrice);
+    if (!Number.isInteger(Number(quantity)) || Number(quantity) <= 0) {
+      throw new AppError('Item quantity must be a positive integer', 400);
+    }
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      throw new AppError('Item unitPrice must be a non-negative number', 400);
+    }
+    const amount = roundMoney(Number(quantity) * unitPrice);
     subtotal += amount;
     return {
       description: item.description,
       category: item.category,
-      quantity,
-      unitPrice: item.unitPrice,
+      quantity: Number(quantity),
+      unitPrice,
       amount
     };
   });
-  return { built, subtotal };
+  return { built, subtotal: roundMoney(subtotal) };
 };
 
 // helper - recalc paid/balance/status from payments
@@ -46,12 +55,30 @@ const recalcInvoice = (invoice) => {
 export const createInvoice = asyncHandler(async (req, res, next) => {
   const { patientId, patientName, recordId, items, tax = 0, discount = 0 } = req.body;
 
-  if (!patientId || !items || !items.length) {
+  if (!patientId || !Array.isArray(items) || !items.length) {
     return next(new AppError('patientId and at least one item are required', 400));
   }
 
-  const { built, subtotal } = buildItems(items);
-  const totalAmount = subtotal + tax - discount;
+  const taxAmount = Number(tax);
+  const discountAmount = Number(discount);
+  if (!Number.isFinite(taxAmount) || taxAmount < 0) {
+    return next(new AppError('tax must be a non-negative number', 400));
+  }
+  if (!Number.isFinite(discountAmount) || discountAmount < 0) {
+    return next(new AppError('discount must be a non-negative number', 400));
+  }
+
+  let built;
+  let subtotal;
+  try {
+    ({ built, subtotal } = buildItems(items));
+  } catch (err) {
+    return next(err);
+  }
+  if (discountAmount > subtotal) {
+    return next(new AppError('discount cannot exceed the subtotal', 400));
+  }
+  const totalAmount = roundMoney(subtotal + taxAmount - discountAmount);
 
   const invoice = await Invoice.create({
     patientId,
@@ -59,8 +86,8 @@ export const createInvoice = asyncHandler(async (req, res, next) => {
     recordId,
     items: built,
     subtotal,
-    tax,
-    discount,
+    tax: taxAmount,
+    discount: discountAmount,
     totalAmount,
     balance: totalAmount,
     status: 'unpaid',
@@ -132,9 +159,10 @@ export const getInvoice = asyncHandler(async (req, res, next) => {
 
 // record a payment against an invoice
 export const recordPayment = asyncHandler(async (req, res, next) => {
-  const { amount, method, reference } = req.body;
+  const { method, reference } = req.body;
+  const payment = Number(req.body.amount);
 
-  if (!amount || amount <= 0) {
+  if (!Number.isFinite(payment) || payment <= 0) {
     return next(new AppError('A positive payment amount is required', 400));
   }
 
@@ -150,11 +178,11 @@ export const recordPayment = asyncHandler(async (req, res, next) => {
   }
 
   // dont allow overpaying
-  if (amount > invoice.balance) {
+  if (payment > invoice.balance) {
     return next(new AppError(`Payment exceeds balance. Balance due: ${invoice.balance}`, 400));
   }
 
-  invoice.payments.push({ amount, method, reference });
+  invoice.payments.push({ amount: roundMoney(payment), method, reference });
   recalcInvoice(invoice);
   await invoice.save();
 
