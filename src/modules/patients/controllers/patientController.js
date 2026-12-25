@@ -1,7 +1,7 @@
 import Patient from '../models/Patient.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
 import { hasRole, isPatient, isStaff, STAFF_ROLES } from '../../../common/utils/ownership.js';
-import { escapeRegex } from '../../../common/utils/query.js';
+import { escapeRegex, parsePagination } from '../../../common/utils/query.js';
 
 // create a new patient
 export const createPatient = asyncHandler(async (req, res, next) => {
@@ -19,7 +19,8 @@ export const getPatients = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { search, page = 1, limit = 10 } = req.query;
+  const { search } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = { isActive: true };
   if (isPatient(req.user)) query.userId = String(req.user.id);
@@ -35,11 +36,10 @@ export const getPatients = asyncHandler(async (req, res, next) => {
     ];
   }
 
-  const skip = (page - 1) * (Number(limit) + 1);
   const patients = await Patient.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Patient.countDocuments(query);
 
@@ -47,7 +47,7 @@ export const getPatients = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: patients.length,
     total,
-    page: Number(page),
+    page,
     data: { patients }
   });
 });

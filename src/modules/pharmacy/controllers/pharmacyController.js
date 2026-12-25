@@ -1,7 +1,7 @@
 import Drug from '../models/Drug.js';
 import Dispense from '../models/Dispense.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
-import { escapeRegex } from '../../../common/utils/query.js';
+import { escapeRegex, parsePagination } from '../../../common/utils/query.js';
 import {
   PHARMACY_READ_ROLES,
   getOwnedPatientIds,
@@ -202,7 +202,8 @@ export const getDispenses = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { patientId, page = 1, limit = 10 } = req.query;
+  const { patientId } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
   if (isPatient(req.user)) {
@@ -215,11 +216,10 @@ export const getDispenses = asyncHandler(async (req, res, next) => {
     query.patientId = patientId;
   }
 
-  const skip = (page - 1) * limit;
   const dispenses = await Dispense.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Dispense.countDocuments(query);
 
@@ -227,7 +227,7 @@ export const getDispenses = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: dispenses.length,
     total,
-    page: Number(page),
+    page,
     data: { dispenses }
   });
 });

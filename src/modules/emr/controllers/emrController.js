@@ -1,5 +1,6 @@
 import MedicalRecord from '../models/MedicalRecord.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination } from '../../../common/utils/query.js';
 import {
   CLINICAL_ROLES,
   getOwnedPatientIds,
@@ -30,7 +31,8 @@ export const getRecords = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { patientId, doctorId, page = 1, limit = 10 } = req.query;
+  const { patientId, doctorId } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
   if (isPatient(req.user)) {
@@ -44,11 +46,10 @@ export const getRecords = asyncHandler(async (req, res, next) => {
   }
   if (doctorId) query.doctorId = doctorId;
 
-  const skip = (page - 1) * limit;
   const records = await MedicalRecord.find(query)
     .sort({ visitDate: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await MedicalRecord.countDocuments(query);
 
@@ -56,7 +57,7 @@ export const getRecords = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: records.length,
     total,
-    page: Number(page),
+    page,
     data: { records }
   });
 });

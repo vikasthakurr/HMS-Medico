@@ -1,5 +1,6 @@
 import Invoice from '../models/Invoice.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination } from '../../../common/utils/query.js';
 import {
   BILLING_READ_ROLES,
   getOwnedPatientIds,
@@ -107,7 +108,8 @@ export const getInvoices = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { patientId, status, page = 1, limit = 10 } = req.query;
+  const { patientId, status } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
   if (isPatient(req.user)) {
@@ -121,11 +123,10 @@ export const getInvoices = asyncHandler(async (req, res, next) => {
   }
   if (status) query.status = status;
 
-  const skip = (page - 1) * limit;
   const invoices = await Invoice.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Invoice.countDocuments(query);
 
@@ -133,7 +134,7 @@ export const getInvoices = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: invoices.length,
     total,
-    page: Number(page),
+    page,
     data: { invoices }
   });
 });

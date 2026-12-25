@@ -1,7 +1,7 @@
 import LabTest from '../models/LabTest.js';
 import LabOrder from '../models/LabOrder.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
-import { escapeRegex } from '../../../common/utils/query.js';
+import { escapeRegex, parsePagination } from '../../../common/utils/query.js';
 import {
   LAB_READ_ROLES,
   getOwnedPatientIds,
@@ -76,7 +76,8 @@ export const getOrders = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { patientId, status, page = 1, limit = 10 } = req.query;
+  const { patientId, status } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
   if (isPatient(req.user)) {
@@ -90,11 +91,10 @@ export const getOrders = asyncHandler(async (req, res, next) => {
   }
   if (status) query.status = status;
 
-  const skip = (page - 1) * limit;
   const orders = await LabOrder.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await LabOrder.countDocuments(query);
 
@@ -102,7 +102,7 @@ export const getOrders = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: orders.length,
     total,
-    page: Number(page),
+    page,
     data: { orders }
   });
 });

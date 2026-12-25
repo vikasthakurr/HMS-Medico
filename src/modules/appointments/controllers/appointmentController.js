@@ -2,6 +2,7 @@ import Appointment from '../models/Appointment.js';
 import Patient from '../../patients/models/Patient.js';
 import Doctor from '../../doctors/models/Doctor.js';
 import { asyncHandler, AppError } from '../../../common/index.js';
+import { parsePagination } from '../../../common/utils/query.js';
 import {
   APPOINTMENT_STAFF_ROLES,
   FRONT_DESK_ROLES,
@@ -119,7 +120,8 @@ export const getAppointments = asyncHandler(async (req, res, next) => {
     return next(new AppError('Not authorized', 403));
   }
 
-  const { patientId, doctorId, status, date, page = 1, limit = 10 } = req.query;
+  const { patientId, doctorId, status, date } = req.query;
+  const { page, limit, skip } = parsePagination(req.query);
 
   const query = {};
   if (isPatient(req.user)) {
@@ -142,11 +144,10 @@ export const getAppointments = asyncHandler(async (req, res, next) => {
     query.date = { $gte: dayStart, $lte: dayEnd };
   }
 
-  const skip = (page - 1) * limit;
   const appointments = await Appointment.find(query)
     .sort({ date: 1, startTime: 1 })
     .skip(skip)
-    .limit(Number(limit));
+    .limit(limit);
 
   const total = await Appointment.countDocuments(query);
 
@@ -154,7 +155,7 @@ export const getAppointments = asyncHandler(async (req, res, next) => {
     status: 'success',
     results: appointments.length,
     total,
-    page: Number(page),
+    page,
     data: { appointments }
   });
 });
