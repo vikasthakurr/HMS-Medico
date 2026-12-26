@@ -10,7 +10,10 @@ export const bookAppointmentSchema = Joi.object({
   date: Joi.date().required(),
   startTime: Joi.string().pattern(timePattern).required(),
   endTime: Joi.string().pattern(timePattern).required(),
-  reason: Joi.string().optional()
+  reason: Joi.string().optional(),
+  status: Joi.forbidden(),
+  queuedAt: Joi.forbidden(),
+  queuePosition: Joi.forbidden()
 });
 
 export const rescheduleSchema = Joi.object({
