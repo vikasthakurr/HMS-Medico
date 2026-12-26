@@ -229,12 +229,28 @@ All requests go to the app at `http://localhost:3000`. Protected routes require 
 
 | Method | Endpoint          | Auth                        | Description                      |
 | ------ | ----------------- | --------------------------- | -------------------------------- |
-| POST   | `/`               | Any logged-in               | Book (rejects overlapping slots) |
-| GET    | `/`               | Any logged-in               | List / filter                    |
+| POST   | `/`               | Any logged-in               | Book or join the waiting queue   |
+| GET    | `/`               | Any logged-in               | List / filter, including `?status=waiting` |
 | GET    | `/:id`            | Any logged-in               | Get one                          |
-| PUT    | `/:id/reschedule` | Any logged-in               | Reschedule                       |
-| PUT    | `/:id/cancel`     | Any logged-in               | Cancel                           |
+| PUT    | `/:id/reschedule` | Any logged-in               | Move a scheduled visit and release the old slot |
+| PUT    | `/:id/cancel`     | Any logged-in               | Cancel a visit or leave the queue |
 | PUT    | `/:id/status`     | admin, doctor, receptionist | Mark completed/no_show           |
+
+Check `data.appointment.status` after booking. Both outcomes return HTTP `201`.
+
+- `scheduled` confirms a visit. Only scheduled visits count toward the dashboard schedule.
+- `waiting` records a request for an occupied interval. The response includes a server-assigned
+  `queuedAt` and a one-based `queuePosition` for the exact doctor, day, start and end.
+  Refresh the list or detail to see the current position.
+
+An active duplicate for the same patient and exact slot returns `409`. A conflicting
+reschedule also returns `409` and preserves the original visit. Cancelling or moving a
+scheduled visit promotes the earliest eligible waiting requests in place, preserving
+their IDs. The full requested interval must be free. Touching endpoints still conflict.
+Elapsed start times are skipped. Staff cannot manually change a waiting request's status.
+
+See the [queue implementation and operations guide](docs/appointment-waiting-queue.md#operating-the-queue)
+for index checks, recovery, testing and rollback.
 
 ### EMR (`/api/emr`)
 
