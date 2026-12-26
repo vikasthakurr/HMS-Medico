@@ -491,3 +491,31 @@ test('care queues distinguish an unavailable source from an empty list', () => {
   assert.match(ui.evaluate(`workQueue('Today', 'appointments', [], () => '', 'No visits', {}, false)`), /temporarily unavailable/);
   assert.match(ui.evaluate(`workQueue('Today', 'appointments', [], () => '', 'No visits', { date: '2026-12-03' })`), /#appointments\?date=2026-12-03/);
 });
+
+test('waiting visits show their position in the list and chart and only offer leaving', () => {
+  const { evaluate } = frontend();
+  evaluate(`
+    state.view = 'appointments';
+    state.session = { user: { role: 'admin' } };
+    state.rows = [{ _id: 'visit', status: 'waiting', queuePosition: 2, date: '2099-01-08' }];
+    openDialog = () => {};
+  `);
+  assert.ok(evaluate("configs.appointments.filters.find(f => f.name === 'status').options.includes('waiting')"));
+  assert.match(evaluate("configs.appointments.columns.at(-1)[1](state.rows[0])"), /Waiting #2/);
+  assert.match(evaluate("patientTabContent('appointments', state.rows)"), /Waiting #2/);
+  const actions = evaluate("rowActions(state.rows[0], 0)");
+  assert.match(actions, /Leave queue/);
+  assert.doesNotMatch(actions, /Reschedule|Update status/);
+  evaluate("openAction('cancel', 0)");
+  assert.equal(evaluate("state.form.endpoint"), '/appointments/visit/cancel');
+  assert.equal(evaluate("state.form.method"), 'PUT');
+  assert.match(evaluate("rowActions({status:'scheduled'}, 0)"), /Reschedule/);
+});
+
+test('booking feedback distinguishes waiting from confirmed, other forms retain their message', () => {
+  const { evaluate } = frontend();
+  for (const message of ['Appointment booked', 'Added to the waiting queue at position 2.']) {
+    assert.equal(evaluate(`savedMessage({endpoint:'/appointments', method:'POST'}, {message:'${message}'})`), message);
+  }
+  assert.equal(evaluate("savedMessage({endpoint:'/patients', method:'POST'}, {message:'Other'})"), 'Changes saved.');
+});
