@@ -31,12 +31,20 @@ const fullName = row => [row.firstName, row.lastName].filter(Boolean).join(' ') 
 const shortId = value => String(value || '—').slice(-8);
 const person = (name, id, type = 'patient') => `<span class="cell-name"><span class="avatar ${avatarClass(name)}">${esc(initials(name || '?'))}</span><span>${type === 'patient' && id ? `<button type="button" class="patient-link" data-action="patient-profile" data-id="${esc(id)}">${esc(name || shortId(id))}</button>` : esc(name || shortId(id))}<small class="cell-secondary">${type === 'patient' ? 'Patient' : 'Care team'} · ${esc(shortId(id))}</small></span></span>`;
 const badge = value => `<span class="badge ${esc(String(value || '').replace(/[^a-z_]/g, ''))}">${esc(String(value || 'unknown').replaceAll('_', ' '))}</span>`;
+function appointmentBadge(row) {
+  if (row.status !== 'waiting' || !row.queuePosition) return badge(row.status);
+  return `<span class="badge waiting">Waiting #${esc(row.queuePosition)}</span>`;
+}
+function savedMessage(form, response) {
+  if (form.endpoint === '/appointments' && form.method === 'POST') return response.message;
+  return 'Changes saved.';
+}
 const plain = value => esc(value || '—');
 
 const configs = {
   patients: { title: 'Patients', subtitle: 'A clear view of every patient in your care.', endpoint: '/patients', key: 'patients', create: 'Add patient', roles: ['admin', 'receptionist', 'doctor'], filters: [field('search', 'Search patients', 'search', { placeholder: 'Name, email or phone' })], fields: [required('firstName', 'First name'), required('lastName', 'Last name'), field('email', 'Email', 'email'), required('phone', 'Phone', 'tel'), required('dateOfBirth', 'Date of birth', 'date'), required('gender', 'Gender', 'select', { options: ['female', 'male', 'other'] }), field('bloodGroup', 'Blood group', 'select', { options: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] }), field('userId', 'Linked account ID'), field('allergies', 'Allergies', 'csv'), field('chronicConditions', 'Chronic conditions', 'csv')], columns: [['Patient', row => person(fullName(row), row._id)], ['Contact', row => `${plain(row.email)}<small class="cell-secondary">${plain(row.phone)}</small>`], ['Date of birth', row => date(row.dateOfBirth)], ['Gender', row => plain(row.gender)], ['Blood group', row => plain(row.bloodGroup)]] },
   doctors: { title: 'Care team', subtitle: 'People, specializations and schedules, together.', endpoint: '/doctors', key: 'doctors', create: 'Add team member', roles: ['admin'], filters: [field('search', 'Search care team', 'search'), field('department', 'Department'), field('specialization', 'Specialization')], fields: [required('firstName', 'First name'), required('lastName', 'Last name'), required('email', 'Email', 'email'), required('phone', 'Phone', 'tel'), field('staffType', 'Staff type', 'select', { options: ['doctor', 'nurse', 'lab_technician', 'pharmacist'], value: 'doctor' }), field('department', 'Department'), field('specialization', 'Specialization'), field('licenseNumber', 'License number'), field('consultationFee', 'Consultation fee', 'number'), field('experienceYears', 'Years of experience', 'number'), field('userId', 'Linked account ID')], columns: [['Team member', row => person(fullName(row), row._id, 'doctor')], ['Department', row => plain(row.department)], ['Specialization', row => plain(row.specialization)], ['Role', row => badge(row.staffType)], ['Consultation', row => amount(row.consultationFee)]] },
-  appointments: { title: 'Appointments', subtitle: 'Keep every visit on schedule.', endpoint: '/appointments', key: 'appointments', create: 'Book appointment', filters: [field('date', 'Date', 'date'), field('patientId', 'Patient ID'), field('doctorId', 'Doctor ID'), field('status', 'Status', 'select', { options: ['scheduled', 'completed', 'cancelled', 'no_show'] })], fields: [patientRef, doctorRef, required('date', 'Visit date', 'date'), required('startTime', 'Start time', 'time'), required('endTime', 'End time', 'time'), field('reason', 'Reason for visit', 'textarea')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Doctor', row => plain(row.doctorName || shortId(row.doctorId))], ['Visit', row => `${date(row.date)}<small class="cell-secondary">${esc(row.startTime)} – ${esc(row.endTime)}</small>`], ['Status', row => badge(row.status)]] },
+  appointments: { title: 'Appointments', subtitle: 'Keep every visit on schedule.', endpoint: '/appointments', key: 'appointments', create: 'Book appointment', filters: [field('date', 'Date', 'date'), field('patientId', 'Patient ID'), field('doctorId', 'Doctor ID'), field('status', 'Status', 'select', { options: ['scheduled', 'waiting', 'completed', 'cancelled', 'no_show'] })], fields: [patientRef, doctorRef, required('date', 'Visit date', 'date'), required('startTime', 'Start time', 'time'), required('endTime', 'End time', 'time'), field('reason', 'Reason for visit', 'textarea')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Doctor', row => plain(row.doctorName || shortId(row.doctorId))], ['Visit', row => `${date(row.date)}<small class="cell-secondary">${esc(row.startTime)} – ${esc(row.endTime)}</small>`], ['Status', appointmentBadge]] },
   emr: { title: 'Medical records', subtitle: 'The complete story behind every visit.', endpoint: '/emr', key: 'records', create: 'Create record', roles: ['admin', 'doctor'], filters: [field('patientId', 'Patient ID'), field('doctorId', 'Doctor ID'), field('history', 'View', 'select', { options: [['', 'All records'], ['yes', 'Patient history']] })], fields: [patientRef, doctorRef, field('visitDate', 'Visit date', 'date'), field('appointmentId', 'Appointment ID'), field('symptoms', 'Symptoms', 'csv'), field('diagnosis', 'Diagnosis', 'textarea'), note, field('followUpDate', 'Follow-up date', 'date')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Visit date', row => date(row.visitDate)], ['Diagnosis', row => plain(row.diagnosis)], ['Prescriptions', row => esc(row.prescriptions?.length || 0)], ['Lab orders', row => esc(row.labOrders?.length || 0)]] },
   lab: { title: 'Lab orders', subtitle: 'From sample collection to results.', endpoint: '/lab/orders', key: 'orders', create: 'Order test', roles: ['admin', 'doctor'], filters: [field('patientId', 'Patient ID'), field('status', 'Status', 'select', { options: ['ordered', 'sample_collected', 'completed', 'cancelled'] })], fields: [patientRef, field('doctorId', 'Doctor', 'text', { ref: 'doctors' }), required('testId', 'Lab test', 'text', { ref: 'tests' }), required('testName', 'Test name'), field('recordId', 'Medical record ID')], columns: [['Patient', row => person(row.patientName, row.patientId)], ['Test', row => plain(row.testName)], ['Ordered', row => date(row.createdAt)], ['Status', row => badge(row.status)], ['Result', row => plain(row.result)]] },
   tests: { title: 'Test catalog', subtitle: 'Available diagnostics and sample requirements.', endpoint: '/lab/tests', key: 'tests', create: 'Add lab test', roles: ['admin'], noPaging: true, filters: [field('search', 'Search tests', 'search'), field('category', 'Category')], fields: [required('name', 'Test name'), field('code', 'Test code'), field('category', 'Category'), field('sampleType', 'Sample type'), field('price', 'Price', 'number')], columns: [['Test', row => plain(row.name)], ['Code', row => plain(row.code)], ['Category', row => plain(row.category)], ['Sample', row => plain(row.sampleType)], ['Price', row => amount(row.price)]] },
@@ -250,7 +258,14 @@ function rowActions(row, index) {
   if (['patients', 'doctors'].includes(view) && can(['admin'])) actions += button('delete', 'Deactivate');
   if (view === 'patients') actions += button('history', 'Patient history');
   if (view === 'doctors' && can(['admin', 'doctor'])) actions += button('availability', 'Update availability');
-  if (view === 'appointments') { actions += button('reschedule', 'Reschedule') + button('cancel', 'Cancel visit'); if (can(['admin', 'doctor', 'receptionist'])) actions += button('status', 'Update status'); }
+  if (view === 'appointments') {
+    if (row.status === 'waiting') {
+      actions += button('cancel', 'Leave queue');
+    } else {
+      actions += button('reschedule', 'Reschedule') + button('cancel', 'Cancel visit');
+      if (can(['admin', 'doctor', 'receptionist'])) actions += button('status', 'Update status');
+    }
+  }
   if (view === 'emr' && can(['admin', 'doctor'])) actions += button('prescription', 'Add prescription') + button('lab-order', 'Add lab order');
   if (view === 'lab') { if (can(['admin', 'lab_technician'])) actions += button('collect', 'Collect sample') + button('result', 'Enter result'); if (can(['admin', 'doctor', 'lab_technician'])) actions += button('cancel', 'Cancel order'); }
   if (view === 'pharmacy' && can(['admin', 'pharmacist'])) actions += button('restock', 'Add stock');
@@ -375,9 +390,9 @@ document.addEventListener('submit', async event => {
     } else {
       const current = state.form;
       const body = serialize(current.fields, form);
-      await api(current.endpoint, { method: current.method, body });
+      const response = await api(current.endpoint, { method: current.method, body });
       state.refs = {};
-      $('#dialog').close(); toast('Changes saved.');
+      $('#dialog').close(); toast(savedMessage(current, response));
       refreshView();
       if (current.patientId) openPatientChart(current.patientId);
     }

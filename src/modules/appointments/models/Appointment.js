@@ -17,10 +17,11 @@ const appointmentSchema = new mongoose.Schema({
 
   status: {
     type: String,
-    enum: ['scheduled', 'completed', 'cancelled', 'no_show'],
+    enum: ['scheduled', 'waiting', 'completed', 'cancelled', 'no_show'],
     default: 'scheduled'
   },
 
+  queuedAt: { type: Date, required() { return this.status === 'waiting'; } },
   notes: { type: String }, // doctor notes after visit
 
   // who booked it
@@ -42,5 +43,17 @@ appointmentSchema.index(
 
 appointmentSchema.index({ status: 1, date: 1, startTime: 1 });
 appointmentSchema.index({ patientId: 1, date: 1, startTime: 1 });
+appointmentSchema.index(
+  { doctorId: 1, date: 1, startTime: 1, endTime: 1, patientId: 1 },
+  {
+    name: 'unique_active_patient_slot',
+    unique: true,
+    partialFilterExpression: { status: { $in: ['scheduled', 'waiting'] } }
+  }
+);
+appointmentSchema.index(
+  { doctorId: 1, date: 1, queuedAt: 1, _id: 1 },
+  { partialFilterExpression: { status: 'waiting' } }
+);
 
 export default mongoose.model('Appointment', appointmentSchema);

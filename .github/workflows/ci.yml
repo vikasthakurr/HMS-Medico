@@ -7,6 +7,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -19,3 +27,5 @@ jobs:
         run: node --check src/server.js
       - name: Run tests
         run: npm test
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017
